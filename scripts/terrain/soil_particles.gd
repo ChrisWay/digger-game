@@ -1,0 +1,106 @@
+class_name SoilParticles
+extends MultiMeshInstance3D
+## Clumps of soil in flight (spilling from a bucket, falling off a blade).
+##
+## Each clump carries a real volume of material. It falls under gravity and,
+## when it lands, its volume is deposited into the terrain as loose material,
+## so nothing is lost between the bucket and the ground.
+
+@export var terrain_path: NodePath
+@export var max_particles: int = 1500
+@export var gravity: float = 9.81
+## Typical clump volume (m^3). Larger spills are split into several clumps.
+@export var clump_volume: float = 0.0015
+
+var _terrain: DigTerrain
+var _pos := PackedVector3Array()
+var _vel := PackedVector3Array()
+var _vol := PackedFloat32Array()
+var _color := PackedColorArray()
+var _count := 0
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	_terrain = get_node(terrain_path) as DigTerrain
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.5
+	mesh.height = 1.0
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 1.0
+	mesh.material = mat
+	multimesh = MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = true
+	multimesh.mesh = mesh
+	multimesh.instance_count = max_particles
+	multimesh.visible_instance_count = 0
+	_pos.resize(max_particles)
+	_vel.resize(max_particles)
+	_vol.resize(max_particles)
+	_color.resize(max_particles)
+	# Our particles are in world space.
+	top_level = true
+	global_transform = Transform3D.IDENTITY
+
+
+## Releases [param volume] m^3 of soil at [param origin] moving at
+## [param velocity], spread over a disc of [param spread] metres.
+## Returns any volume that could not be spawned (it is deposited directly).
+func spawn(origin: Vector3, velocity: Vector3, volume: float, spread: float,
+		color: Color = Color(0.55, 0.41, 0.27)) -> void:
+	if volume <= 0.0:
+		return
+	var n := maxi(1, int(ceil(volume / clump_volume)))
+	var per := volume / n
+	for k in n:
+		if _count >= max_particles:
+			# Pool exhausted: drop the remainder straight onto the ground.
+			_terrain.deposit(origin, spread, per * (n - k))
+			return
+		var off := Vector3(_rng.randf_range(-1, 1), 0.0, _rng.randf_range(-1, 1)) * spread
+		_pos[_count] = origin + off
+		_vel[_count] = velocity + Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(-0.2, 0.2),
+				_rng.randf_range(-0.3, 0.3))
+		_vol[_count] = per
+		_color[_count] = color.darkened(_rng.randf_range(0.0, 0.25))
+		_count += 1
+
+
+func in_flight_volume() -> float:
+	var s := 0.0
+	for k in _count:
+		s += _vol[k]
+	return s
+
+
+func _physics_process(delta: float) -> void:
+	var k := 0
+	var g := Vector3(0.0, -gravity, 0.0)
+	while k < _count:
+		_vel[k] += g * delta
+		_pos[k] += _vel[k] * delta
+		var ground := _terrain.get_height_at(_pos[k])
+		if _pos[k].y <= ground:
+			var r := pow(_vol[k], 1.0 / 3.0) * 1.5
+			_terrain.deposit(_pos[k], maxf(r, _terrain.cell_size), _vol[k])
+			_count -= 1
+			_pos[k] = _pos[_count]
+			_vel[k] = _vel[_count]
+			_vol[k] = _vol[_count]
+			_color[k] = _color[_count]
+			continue
+		k += 1
+	_update_visuals()
+
+
+func _update_visuals() -> void:
+	multimesh.visible_instance_count = _count
+	for k in _count:
+		var s := pow(_vol[k], 1.0 / 3.0) * 1.2
+		multimesh.set_instance_transform(k, Transform3D(Basis().scaled(Vector3(s, s * 0.8, s)), _pos[k]))
+		multimesh.set_instance_color(k, _color[k])

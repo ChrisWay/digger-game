@@ -10,8 +10,9 @@ file when you open it.
 
 ## Status
 
-Early prototype. There is no digger yet: a debug "bucket" tool controlled with
-the mouse lets you dig and dump material so the terrain can be tuned first.
+Playable prototype: drive a tracked mini digger around a deformable landscape,
+dig with the bucket, dump spoil, and push soil around with the dozer blade.
+Every litre is accounted for: what the bucket scoops is what it pours out.
 
 ## Running
 
@@ -21,23 +22,39 @@ the mouse lets you dig and dump material so the terrain can be tuned first.
 
 ### Controls
 
-| Input | Action |
-|---|---|
-| Left mouse (hold) | Dig into the bucket |
-| Right mouse (hold) | Dump the bucket |
-| `[` / `]` | Smaller / larger brush |
-| `I` | Toggle infinite bucket (debug) |
-| `R` | Reset the terrain |
-| Middle mouse drag | Orbit camera |
-| Shift + middle mouse drag | Pan camera |
-| Mouse wheel | Zoom |
-| `WASD` / arrows | Pan |
-| `Q` / `E` | Rotate |
+The arm uses the ISO layout found on most real excavators. On a keyboard the
+left joystick is the arrow keys and the right joystick is IJKL.
+
+| Input | Keyboard | Gamepad |
+|---|---|---|
+| Drive forward / back | `W` / `S` | D-pad up / down |
+| Turn | `A` / `D` | D-pad left / right |
+| Slew (swing the house) | `←` / `→` | Left stick X |
+| Stick out / in | `↑` / `↓` | Left stick Y |
+| Boom up / down | `I` / `K` | Right stick Y (push = down) |
+| Bucket curl (dig) / dump | `J` / `L` | Right stick X |
+| Dozer blade up / down | `T` / `G` | RB / LB |
+| Cycle camera (follow, cab, free) | `C` | Back |
+| Look / orbit | Middle mouse drag | |
+| Zoom | Mouse wheel | |
+| Reset the site | `F5` | |
+| Hide help | `H` | |
+
+In **free camera** mode the machine is parked and a debug terrain brush is
+active: left mouse digs, right mouse dumps, `[` `]` resize, `I` toggles an
+infinite bucket, `WASD` / `Q` `E` move the camera.
+
+### Digging tips
+
+Lower the boom until the teeth touch the ground, then pull the stick in while
+curling the bucket. Lift with the boom, swing, and open the bucket (`L`) to
+dump. A full bucket can't take more soil, so it shoves it along instead. Hard,
+undisturbed ground slows the hydraulics down. Loose spoil digs easily.
 
 ## How the ground works
 
 `scripts/terrain/dig_terrain.gd` (`DigTerrain`) is a heightfield: a grid of
-columns, 0.25 m apart by default. Each column stores its surface height and how
+columns, 12.5 cm apart (a 48 m square site). Each column stores its surface height and how
 much of that is **loose** material sitting on **compacted** native ground.
 
 - **Loose material** (anything you dump, or that breaks off a wall) slides
@@ -56,33 +73,52 @@ are rebuilt; collision is a `HeightMapShape3D` fed from the same height array.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
 
+## How the digger works
+
+`scripts/vehicles/excavator.gd` (`Excavator`) builds the machine from
+primitives, so every dimension, speed and joint limit is an exported number.
+The defaults describe a ~2.5 t mini digger with a 60 litre bucket.
+
+- The machine is kinematic. It sits on its tracks by sampling the ground
+  under each track and refuses slopes steeper than `max_climb_deg`.
+- The bucket's cutting edge carves away everything above it
+  (`DigTerrain.carve`). While there is room, the soil goes into the bucket.
+  Otherwise it heaps up in front of the edge.
+- How much the bucket holds depends on how far its mouth is tipped. Anything
+  over that pours out over the lip as soil clumps (`SoilParticles`). The clumps
+  fall, land, and become loose material.
+- The dozer blade carves anything above its edge and pushes it ahead.
+
 ## Tests
 
-Headless checks for volume conservation and slope behaviour:
+Headless checks for the terrain (volume conservation, slope behaviour) and a
+full scripted dig cycle on the digger:
 
 ```sh
 godot --headless --path . -s res://tests/test_terrain.gd
+godot --headless --path . -s res://tests/test_excavator.gd
 ```
 
-It prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
+Each prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
 renderer you may also see harmless `mesh_get_surface_count` errors.)
 
 ## Layout
 
 ```
 project.godot            Godot project settings
-scenes/main.tscn         Main scene: terrain, camera, light, debug tool, HUD
-scripts/terrain/         Deformable terrain simulation and rendering
-scripts/camera/          Orbit camera
-scripts/tools/           Debug dig/dump bucket
-scripts/ui/              On-screen help
+scenes/main.tscn         Main scene: terrain, digger, camera, light, HUD
+scripts/main.gd          Camera modes, resets
+scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
+scripts/terrain/         Deformable terrain and soil clumps in flight
+scripts/vehicles/        Excavator rig and soil interaction
+scripts/camera/          Follow / cab / free camera
+scripts/tools/           Debug terrain brush
+scripts/ui/              HUD and help
 tests/                   Headless tests
 ```
 
 ## Ideas for next steps
 
-- A first drivable digger (tracked mini digger with boom, arm and bucket)
-  whose bucket uses `DigTerrain.dig()` / `deposit()`.
 - Several materials (topsoil, clay, sand, gravel) with their own repose angles.
 - A larger world with terrain streaming, and a GPU (compute shader) version of
   the settling pass if the GDScript one becomes a bottleneck.

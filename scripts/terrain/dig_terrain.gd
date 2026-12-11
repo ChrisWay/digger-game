@@ -19,11 +19,11 @@ extends Node3D
 signal terrain_changed
 
 ## Number of cells along each side. Vertices = cells + 1.
-@export var cells: int = 128
+@export var cells: int = 384
 ## Size of one cell in metres.
-@export var cell_size: float = 0.25
+@export var cell_size: float = 0.125
 ## Cells per render chunk (must divide [member cells]).
-@export var chunk_cells: int = 16
+@export var chunk_cells: int = 32
 ## Angle of repose for loose material, degrees. GUESS: 34 is typical for dry
 ## loose earth; dry sand ~32-34, damp soil can go higher.
 @export_range(5.0, 60.0) var loose_repose_deg: float = 34.0
@@ -34,7 +34,7 @@ signal terrain_changed
 ## Hard floor that cannot be dug through (metres, world Y).
 @export var floor_height: float = -4.0
 ## Settling passes run per physics frame while material is still moving.
-@export var settle_iterations_per_frame: int = 6
+@export var settle_iterations_per_frame: int = 10
 ## Below this height change (m) a cell counts as at rest.
 @export var settle_epsilon: float = 0.0005
 ## Random seed for the starting landscape.
@@ -135,6 +135,48 @@ func dig(world_pos: Vector3, radius: float, depth: float, max_volume: float = IN
 		removed += t * cell_area
 	_touch(rect)
 	return removed
+
+
+## Removes everything above a bowl whose lowest point is [param target_y]
+## (world height) at [param world_pos], rising to the surface at
+## [param radius]. This is how a bucket or blade edge cuts: material above the
+## edge goes, material below stays. Never removes more than
+## [param max_volume] m^3. Returns the volume removed and how much of it was
+## compacted ground (useful for digging resistance) as Vector2(total, solid).
+func carve(world_pos: Vector3, radius: float, target_y: float, max_volume: float = INF) -> Vector2:
+	var g := _world_to_grid(world_pos)
+	var r_cells := maxf(radius / cell_size, 0.75)
+	var rect := _circle_rect(g, r_cells)
+	var cell_area := cell_size * cell_size
+	var local_target := target_y - global_position.y
+	var takes := {}
+	var want := 0.0
+	for z in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var d := Vector2(x, z).distance_to(g) / r_cells
+			if d >= 1.0:
+				continue
+			var i := _idx(x, z)
+			var limit := maxf(local_target + d * d * radius, floor_height)
+			var t := height[i] - limit
+			if t > 0.0:
+				takes[i] = t
+				want += t * cell_area
+	if want <= 0.0:
+		return Vector2.ZERO
+	var k_scale := minf(1.0, max_volume / want)
+	var removed := 0.0
+	var solid := 0.0
+	for i in takes:
+		var t: float = takes[i] * k_scale
+		var from_loose := minf(t, loose[i])
+		height[i] -= t
+		loose[i] -= from_loose
+		grass[i] = 0
+		removed += t * cell_area
+		solid += (t - from_loose) * cell_area
+	_touch(rect)
+	return Vector2(removed, solid)
 
 
 ## Drops [param volume] m^3 of loose material in a soft mound of
@@ -384,7 +426,7 @@ func _build_chunk(cx: int, cz: int) -> void:
 	colors.resize(count)
 	var n := verts_per_side
 	var half := cells * 0.5
-	var grass_col := Color(0.28, 0.42, 0.16)
+	var grass_col := Color(0.2, 0.33, 0.12)
 	var soil_col := Color(0.36, 0.25, 0.16)
 	var loose_col := Color(0.55, 0.41, 0.27)
 	var deep_col := Color(0.42, 0.33, 0.24)
@@ -409,7 +451,9 @@ func _build_chunk(cx: int, cz: int) -> void:
 				# Darker, redder soil the deeper below the original surface.
 				col = soil_col.lerp(deep_col, clampf(-h * 0.25, 0.0, 1.0))
 				col = col.lerp(loose_col, clampf(loose[i] / 0.15, 0.0, 1.0))
-			colors[k] = col
+			# Per-vertex jitter so flat ground doesn't look like plastic.
+			var jitter := float(((x * 73856093) ^ (z * 19349663)) & 1023) / 1023.0
+			colors[k] = col.darkened(jitter * 0.07)
 			k += 1
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
