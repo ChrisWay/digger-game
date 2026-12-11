@@ -287,10 +287,13 @@ func _settle_step() -> void:
 				var lim_s := lim_solid_diag if diag else lim_solid_axis
 				var lim_l := lim_loose_diag if diag else lim_loose_axis
 				var moved := 0.0
-				# Over-steep compacted ground breaks off and becomes loose.
-				if diff > lim_s:
+				# Over-steep compacted ground breaks off and becomes loose. Only
+				# the exposed compacted face counts: a loose pile sitting on flat
+				# ground must not make the ground under it collapse.
+				var face := height[hi] - loose[hi] - height[lo]
+				if face > lim_s:
 					var solid_hi := height[hi] - loose[hi] - floor_height
-					var c := minf((diff - lim_s) * 0.5, maxf(solid_hi, 0.0))
+					var c := minf((face - lim_s) * 0.5, maxf(solid_hi, 0.0))
 					if c > settle_epsilon:
 						loose[hi] += c
 						grass[hi] = 0
