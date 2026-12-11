@@ -66,7 +66,8 @@ var boom := 25.0
 var stick := -95.0
 var bucket := -60.0
 var blade_height := 0.15  ## blade bottom relative to the tracks' ground line
-var fill := 0.0
+var fill := 0.0                          ## total load, m^3
+var load_mix: Array[float] = Soil.empty() ## load per material, m^3
 
 var _terrain: DigTerrain
 var _particles: SoilParticles
@@ -228,6 +229,8 @@ func _apply_joints() -> void:
 	_blade.position.y = blade_height
 	var f := clampf(fill / bucket_capacity, 0.0, 1.2)
 	_load_mesh.visible = f > 0.02
+	if _load_mesh.visible:
+		(_load_mesh.material_override as StandardMaterial3D).albedo_color = Soil.mix_color(load_mix)
 	_load_mesh.scale = Vector3(1.0, maxf(f, 0.05), 1.0)
 
 
@@ -242,15 +245,19 @@ func _bucket_soil(delta: float) -> void:
 	if edge.y < ground and vel.length() > 0.02:
 		var scooping := vel.normalized().dot(mouth) > -0.2
 		var room := maxf(bucket_capacity - fill, 0.0) if scooping else 0.0
-		var cut := _terrain.carve(edge, bucket_width * 0.5, edge.y, INF)
+		var cut_mix: Array[float] = Soil.empty()
+		var cut := _terrain.carve(edge, bucket_width * 0.5, edge.y, INF, cut_mix)
 		solid_cut = cut.y
-		var into_bucket := minf(cut.x, room)
-		fill += into_bucket
-		var pushed := cut.x - into_bucket
-		if pushed > 0.0:
-			# Bucket is full (or moving backwards): soil heaps up ahead of it.
-			var ahead := edge + Vector3(vel.x, 0.0, vel.z).normalized() * bucket_width * 0.7
-			_terrain.deposit(ahead, bucket_width * 0.6, pushed)
+		if cut.x > 0.0:
+			var into_bucket := minf(cut.x, room)
+			var share := into_bucket / cut.x
+			for m in Soil.COUNT:
+				load_mix[m] += cut_mix[m] * share
+			fill = Soil.total(load_mix)
+			if share < 1.0:
+				# Bucket is full (or moving backwards): soil heaps up ahead of it.
+				var ahead := edge + Vector3(vel.x, 0.0, vel.z).normalized() * bucket_width * 0.7
+				_terrain.deposit(ahead, bucket_width * 0.6, cut.x - into_bucket, cut_mix)
 	# Hard ground slows the hydraulics, like a real machine bogging down.
 	var rate := solid_cut / maxf(delta, 1e-4)
 	var target_r := clampf(1.0 - rate / breakout_rate * 0.6, 0.3, 1.0)
@@ -262,33 +269,54 @@ func _bucket_soil(delta: float) -> void:
 	var holds := bucket_capacity * clampf((up + 0.6) / 0.9, 0.0, 1.0)
 	if fill > holds:
 		var amount := minf(fill - holds, maxf((fill - holds) * 6.0, 0.03) * delta)
-		fill -= amount
+		var poured := _take_load(amount)
 		var lip := _bucket.global_transform * Vector3(0.0, -0.08, -bucket_length * 0.85)
 		if _particles:
-			_particles.spawn(lip, vel * 0.5, amount, bucket_width * 0.35)
+			_particles.spawn(lip, vel * 0.5, poured, bucket_width * 0.35)
 		else:
-			_terrain.deposit(lip, bucket_width * 0.5, amount)
-	if fill < 1e-6:
-		fill = 0.0
+			_terrain.deposit(lip, bucket_width * 0.5, amount, poured)
 	load_changed.emit(fill, bucket_capacity)
+
+
+## Removes [param amount] m^3 from the bucket, in proportion to its mix, and
+## returns the per-material volumes taken.
+func _take_load(amount: float) -> Array[float]:
+	var out: Array[float] = Soil.empty()
+	if fill <= 0.0:
+		return out
+	var f := minf(amount / fill, 1.0)
+	for m in Soil.COUNT:
+		out[m] = load_mix[m] * f
+		load_mix[m] -= out[m]
+	fill = Soil.total(load_mix)
+	if fill < 1e-7:
+		fill = 0.0
+		load_mix = Soil.empty()
+	return out
+
+
+func empty_bucket() -> void:
+	fill = 0.0
+	load_mix = Soil.empty()
 
 
 ## Dozer blade: anything above the blade's cutting edge is pushed ahead of it.
 func _blade_soil(drive: float, _delta: float) -> void:
 	var n := 4
 	var cut_total := 0.0
+	var cut_mix: Array[float] = Soil.empty()
 	for k in n:
 		var x := (float(k) / (n - 1) - 0.5) * (blade_width - 0.25)
 		var p := _blade.global_transform * Vector3(x, 0.0, -0.05)
 		if _terrain.get_height_at(p) > p.y + 0.01:
-			cut_total += _terrain.carve(p, 0.22, p.y).x
+			cut_total += _terrain.carve(p, 0.22, p.y, INF, cut_mix).x
 	if cut_total <= 0.0:
 		return
 	# Spoil rolls off the front of a forward-moving blade, or the back when
 	# reversing over a heap.
 	var dir := -1.0 if drive >= 0.0 else 1.0
 	var ahead := _blade.global_transform * Vector3(0.0, 0.0, 0.35 * dir)
-	_terrain.deposit(ahead, blade_width * 0.45, cut_total)
+	_terrain.deposit(ahead, blade_width * 0.45, cut_total, cut_mix)
 
 
 # --------------------------------------------------------------------------

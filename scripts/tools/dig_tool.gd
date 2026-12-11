@@ -28,6 +28,9 @@ signal bucket_changed(fill: float, capacity: float)
 			_cursor.visible = false
 
 var bucket_fill: float = 0.0
+var bucket_mix: Array[float] = Soil.empty()
+## Material dumped while the bucket is infinite (keys 1-4).
+var infinite_material: int = Soil.SAND
 var cursor_valid: bool = false
 var cursor_pos := Vector3.ZERO
 
@@ -55,6 +58,7 @@ func _ready() -> void:
 
 func empty_bucket() -> void:
 	bucket_fill = 0.0
+	bucket_mix = Soil.empty()
 	bucket_changed.emit(bucket_fill, bucket_capacity)
 
 
@@ -69,6 +73,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				brush_radius = minf(max_radius, brush_radius * 1.2)
 			KEY_I:
 				infinite_bucket = not infinite_bucket
+			KEY_1, KEY_2, KEY_3, KEY_4:
+				infinite_material = event.keycode - KEY_1
+				infinite_bucket = true
 
 
 func _physics_process(delta: float) -> void:
@@ -86,18 +93,28 @@ func _physics_process(delta: float) -> void:
 		if want > 0.0:
 			# Depth per tick chosen so the brush roughly delivers `want`.
 			var area := PI * brush_radius * brush_radius / 3.0
-			var got := _terrain.dig(cursor_pos, brush_radius, want / area * 1.5, want)
+			var got_mix: Array[float] = Soil.empty()
+			_terrain.dig(cursor_pos, brush_radius, want / area * 1.5, want, got_mix)
 			if not infinite_bucket:
-				bucket_fill += got
+				for m in Soil.COUNT:
+					bucket_mix[m] += got_mix[m]
+				bucket_fill = Soil.total(bucket_mix)
 			changed = true
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var amount := dump_rate * delta
 		if not infinite_bucket:
 			amount = minf(amount, bucket_fill)
 		if amount > 0.0:
-			_terrain.deposit(cursor_pos, brush_radius, amount)
-			if not infinite_bucket:
-				bucket_fill -= amount
+			if infinite_bucket:
+				_terrain.deposit(cursor_pos, brush_radius, amount, Soil.pure(infinite_material))
+			else:
+				var mix: Array[float] = Soil.empty()
+				var f := amount / bucket_fill
+				for m in Soil.COUNT:
+					mix[m] = bucket_mix[m] * f
+					bucket_mix[m] -= mix[m]
+				_terrain.deposit(cursor_pos, brush_radius, amount, mix)
+				bucket_fill = Soil.total(bucket_mix)
 			changed = true
 	if changed:
 		bucket_changed.emit(bucket_fill, bucket_capacity)

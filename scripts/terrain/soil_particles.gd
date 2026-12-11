@@ -17,6 +17,7 @@ var _pos := PackedVector3Array()
 var _vel := PackedVector3Array()
 var _vol := PackedFloat32Array()
 var _color := PackedColorArray()
+var _mat := PackedByteArray()
 var _count := 0
 var _rng := RandomNumberGenerator.new()
 
@@ -43,32 +44,34 @@ func _ready() -> void:
 	_vel.resize(max_particles)
 	_vol.resize(max_particles)
 	_color.resize(max_particles)
+	_mat.resize(max_particles)
 	# Our particles are in world space.
 	top_level = true
 	global_transform = Transform3D.IDENTITY
 
 
-## Releases [param volume] m^3 of soil at [param origin] moving at
-## [param velocity], spread over a disc of [param spread] metres.
-## Returns any volume that could not be spawned (it is deposited directly).
-func spawn(origin: Vector3, velocity: Vector3, volume: float, spread: float,
-		color: Color = Color(0.55, 0.41, 0.27)) -> void:
-	if volume <= 0.0:
-		return
-	var n := maxi(1, int(ceil(volume / clump_volume)))
-	var per := volume / n
-	for k in n:
-		if _count >= max_particles:
-			# Pool exhausted: drop the remainder straight onto the ground.
-			_terrain.deposit(origin, spread, per * (n - k))
-			return
-		var off := Vector3(_rng.randf_range(-1, 1), 0.0, _rng.randf_range(-1, 1)) * spread
-		_pos[_count] = origin + off
-		_vel[_count] = velocity + Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(-0.2, 0.2),
-				_rng.randf_range(-0.3, 0.3))
-		_vol[_count] = per
-		_color[_count] = color.darkened(_rng.randf_range(0.0, 0.25))
-		_count += 1
+## Releases soil at [param origin] moving at [param velocity], spread over
+## a disc of [param spread] metres. [param amounts] is the volume (m^3) of
+## each material. If the clump pool is full the rest lands immediately.
+func spawn(origin: Vector3, velocity: Vector3, amounts: Array[float], spread: float) -> void:
+	for m in Soil.COUNT:
+		var volume := amounts[m]
+		if volume <= 1e-9:
+			continue
+		var n := maxi(1, int(ceil(volume / clump_volume)))
+		var per := volume / n
+		for k in n:
+			if _count >= max_particles:
+				_terrain.deposit(origin, spread, per * (n - k), Soil.pure(m))
+				break
+			var off := Vector3(_rng.randf_range(-1, 1), 0.0, _rng.randf_range(-1, 1)) * spread
+			_pos[_count] = origin + off
+			_vel[_count] = velocity + Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(-0.2, 0.2),
+					_rng.randf_range(-0.3, 0.3))
+			_vol[_count] = per
+			_mat[_count] = m
+			_color[_count] = Soil.COLOR_LOOSE[m].darkened(_rng.randf_range(0.0, 0.25))
+			_count += 1
 
 
 func in_flight_volume() -> float:
@@ -87,12 +90,13 @@ func _physics_process(delta: float) -> void:
 		var ground := _terrain.get_height_at(_pos[k])
 		if _pos[k].y <= ground:
 			var r := pow(_vol[k], 1.0 / 3.0) * 1.5
-			_terrain.deposit(_pos[k], maxf(r, _terrain.cell_size), _vol[k])
+			_terrain.deposit(_pos[k], maxf(r, _terrain.cell_size), _vol[k], Soil.pure(_mat[k]))
 			_count -= 1
 			_pos[k] = _pos[_count]
 			_vel[k] = _vel[_count]
 			_vol[k] = _vol[_count]
 			_color[k] = _color[_count]
+			_mat[k] = _mat[_count]
 			continue
 		k += 1
 	_update_visuals()
