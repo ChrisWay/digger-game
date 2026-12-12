@@ -68,6 +68,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Zoom | Mouse wheel | |
 | Right a tipped machine | `Backspace` | |
 | Reset the site | `F5` | |
+| Fullscreen on / off (or drag the window edges to resize) | `F11` | |
 | Hide help | `H` | |
 
 In **free camera** mode the machine is parked and a debug terrain brush is

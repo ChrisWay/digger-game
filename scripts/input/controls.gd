@@ -33,6 +33,7 @@ const BINDINGS := {
 	"reset_terrain": [[KEY_F5], [], []],
 	"recover_machine": [[KEY_BACKSPACE], [], []],
 	"toggle_help": [[KEY_H], [], []],
+	"toggle_fullscreen": [[KEY_F11], [], []],
 }
 
 
