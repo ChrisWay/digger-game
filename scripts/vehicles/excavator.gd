@@ -410,8 +410,12 @@ func _build_house(u: float, yellow: Material, dark: Material, steel: Material, c
 	_build_bucket_mesh(_bucket, dark, steel, u)
 
 	# Hydraulic rams: barrel + chrome rod drawn between two anchor points.
+	# The boom ram's rod end pins to a lug under the first (raised) boom
+	# segment, so it is anchored in that segment's frame.
+	var boom_lug := Vector3(0.0, -0.13 * u, -seg1_len * 0.72)
+	_box(seg1, Vector3(0.1, 0.1, 0.12) * u, boom_lug + Vector3(0.0, 0.04 * u, 0.0), yellow)
 	_add_ram(_house, Vector3(house_width * 0.08, base_h - 0.05 * u, -house_length * 0.5 + 0.02 * u),
-			_boom, Vector3(0.0, -0.12 * u, -boom_length * 0.42), yellow, chrome, u)
+			seg1, boom_lug, yellow, chrome, u)
 	_add_ram(_boom, Vector3(0.0, 0.18 * u, -boom_length * 0.45),
 			_stick, Vector3(0.0, 0.0, 0.22 * u), yellow, chrome, u)
 	_add_ram(_stick, Vector3(0.0, 0.12 * u, -0.05 * u),
