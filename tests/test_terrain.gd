@@ -20,6 +20,7 @@ func _process(_delta: float) -> bool:
 	_test_sand_trench_caves_in()
 	_test_undercut_wall_collapses()
 	_test_rain_slumps_clay()
+	_test_compacted_fill_stands_steeper()
 	if _failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if _failures > 0 else 0)
@@ -190,4 +191,40 @@ func _test_rain_slumps_clay() -> void:
 	t.moisture = 1.0
 	var n: int = t.settle_fully()
 	_check(n <= 1 and absf(_max_slope_deg(t, true) - before) < 0.5, "a dry sand pile doesn't move when wetted")
+	t.free()
+
+
+## A 0.6 m bank of loose clay fill, either as tipped or rolled.
+func _fill_bank(compacted: float) -> Node3D:
+	var t := _make_terrain()
+	var n: int = t.verts_per_side
+	for z in range(24, 40):
+		for x in range(24, 40):
+			var i := z * n + x
+			t.height[i] += 0.6
+			t.loose[i] += 0.6
+			t.loose_mat[i * 4 + Soil.CLAY] += 0.6
+			t.compaction[i] = compacted
+			t._update_cell_tan(i)
+	t._touch(Rect2i(23, 23, 18, 18))
+	return t
+
+
+func _test_compacted_fill_stands_steeper() -> void:
+	print("rolled fill stands steeper than tipped fill")
+	var t := _fill_bank(0.0)
+	t.settle_fully()
+	var tipped := _max_slope_deg(t, true)
+	t.free()
+	t = _fill_bank(1.0)
+	var v0: float = t.total_volume()
+	t.settle_fully()
+	var rolled := _max_slope_deg(t, true)
+	_check(tipped <= Soil.LOOSE_REPOSE_DEG[Soil.CLAY] + 1.0, "tipped clay bank slumped to %.1f deg" % tipped)
+	_check(rolled > tipped + 15.0, "rolled clay bank holds %.1f deg" % rolled)
+	_check(absf(t.total_volume() - v0) < 1e-4, "volume conserved")
+	var c: float = t.compaction_at(Vector3.ZERO)
+	_check(c > 0.99, "compaction kept while settling (%.2f)" % c)
+	t.deposit(Vector3.ZERO, 0.3, 0.2, Soil.pure(Soil.CLAY))
+	_check(t.compaction_at(Vector3.ZERO) < c, "fresh spoil on top dilutes it (%.2f)" % t.compaction_at(Vector3.ZERO))
 	t.free()

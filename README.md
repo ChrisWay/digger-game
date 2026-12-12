@@ -10,12 +10,13 @@ file when you open it.
 
 ## Status
 
-Playable prototype on a 64 m site with three machines (press `Tab` to switch):
+Playable prototype on a 64 m site with four machines (press `Tab` to switch):
 
 - **Mini digger** (~2.5 t, 60 L bucket, dozer blade)
 - **Backhoe loader** (~8 t, 1 m³ front loader bucket and 0.2 m³ backhoe).
   Press `V` to swivel the seat between the loader and the backhoe.
 - **20 t excavator** (1 m³ bucket)
+- **Roller** (single smooth drum). Press `V` to switch the vibration on.
 
 Dig, dump spoil, build piles and push soil around. Every litre is accounted
 for: what a bucket scoops is what it pours out.
@@ -33,6 +34,8 @@ Progress is measured from the ground itself:
 4. **Load the trucks**: fill three 4 m³ tippers (20 t excavator). Soil that
    falls into the body is caught. A full truck drives off, and the next one
    reverses in.
+5. **Roll the fill**: a 30 cm layer of fill is spread on a 6 m × 4 m pad.
+   Roll it until at least 90% of it is compacted (roller).
 
 ## Running
 
@@ -55,7 +58,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Bucket curl (dig) / dump | `J` / `L` | Right stick X |
 | Dozer blade up / down | `T` / `G` | RB / LB |
 | Switch machine | `Tab` | Y |
-| Backhoe loader: swivel seat (loader / backhoe) | `V` | X |
+| Backhoe loader: swivel seat (loader / backhoe). Roller: vibration | `V` | X |
 | Next job | `M` | Start |
 | Rain on / off | `R` | |
 | Cycle camera (follow, cab, free) | `C` | Back |
@@ -106,6 +109,13 @@ sitting on **undisturbed** native ground.
   looks darker and shinier.
 - **Tracks and tyres** sink into loose material (up to 25 cm) and shove it
   out to the sides, leaving ruts. Native ground is firm.
+- **Compaction**: every loose column also stores how compacted it is (0 to
+  1). Each pass of a track, tyre or roller drum adds a bit (tracks 0.15,
+  tyres 0.22, the roller 0.2 static or 0.5 vibrating). Compacted fill stands
+  at nearly the angle of the native ground, carries machines without rutting
+  and looks darker. Fresh spoil tipped on top is uncompacted, so a column's
+  compaction is diluted by whatever lands on it. A smooth drum squeezes fill
+  in place instead of shoving it aside.
 - **Native ground** stands steeper. An over-steep face collapses into loose
   material of whatever it was made of, which then slumps.
 - **Volume is conserved per material.** The bucket can only dump what it dug,
@@ -155,6 +165,7 @@ full scripted dig cycle on the digger, and the jobs:
 godot --headless --path . -s res://tests/test_terrain.gd
 godot --headless --path . -s res://tests/test_excavator.gd
 godot --headless --path . -s res://tests/test_jobs.gd
+godot --headless --path . -s res://tests/test_roller.gd
 ```
 
 Each prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
@@ -168,7 +179,7 @@ scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
 scripts/main.gd          Active machine, camera modes, resets
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
 scripts/terrain/         Deformable terrain and soil clumps in flight
-scripts/vehicles/        Machine base, excavator, backhoe loader, dump truck, bucket soil handling
+scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
 shaders/                 Terrain surface shader
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
@@ -181,7 +192,6 @@ tests/                   Headless tests
 
 ## Ideas for next steps
 
-- Compaction (rolled fill that stands steeper than loose spoil).
 - Physics-based machines (tipping, bucket force limits) instead of kinematic ones.
 - A larger world with terrain streaming, and a GPU (compute shader) or C# version of
   the settling pass if the GDScript one becomes a bottleneck.

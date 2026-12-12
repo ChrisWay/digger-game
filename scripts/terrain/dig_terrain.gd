@@ -54,6 +54,9 @@ signal terrain_changed
 @export var settle_epsilon: float = 0.0005
 ## Deepest a track or tyre sinks into loose material, metres.
 @export var sink_depth: float = 0.25
+## Fully compacted fill stands at this fraction of the native material's
+## steepest face (GUESS).
+@export_range(0.5, 1.0) var compacted_strength: float = 0.85
 ## Random seed for the starting landscape.
 @export var noise_seed: int = 1337
 @export var terrain_material: Material
@@ -63,6 +66,9 @@ var height := PackedFloat32Array() ## total surface height per vertex
 var loose := PackedFloat32Array()  ## loose material thickness per vertex
 var loose_mat := PackedFloat32Array() ## loose thickness per material, [i * 4 + m]
 var grass := PackedByteArray()     ## 1 = untouched topsoil (drawn green)
+## How well the loose material in each column has been rolled, 0..1.
+## Compacted fill stands steeper and doesn't rut.
+var compaction := PackedFloat32Array()
 var orig := PackedFloat32Array()   ## original surface height (for strata)
 var sand_mask := PackedByteArray() ## 1 = this column has a sand pocket
 
@@ -175,29 +181,43 @@ func get_firm_height_at(world_pos: Vector3) -> float:
 
 
 func _firm(i: int) -> float:
-	return height[i] - minf(loose[i], sink_depth) * 0.75
+	return height[i] - minf(loose[i], sink_depth) * 0.75 * (1.0 - compaction[i])
 
 
 ## A track or tyre at [param world_pos] pressing loose material down to
 ## [param target_y]: what it displaces is shoved out to either side along
 ## [param side] (a horizontal unit vector), leaving a rut with raised edges.
-## Native ground is not affected. Returns the volume displaced.
-func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3) -> float:
+## [param compact_amount] is added to the compaction of the fill it bears on,
+## and [param displace] is the share of the over-pressed material that gets
+## shoved aside rather than squeezed in place (a smooth roller drum shoves
+## very little). Native ground is not affected. Returns the volume displaced.
+func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
+		compact_amount: float = 0.0, displace: float = 1.0) -> float:
 	var g := _world_to_grid(world_pos)
 	var r_cells := maxf(radius / cell_size, 0.75)
 	var rect := _circle_rect(g, r_cells)
 	var local_target := target_y - global_position.y
 	var mix: Array[float] = Soil.empty()
 	var total := 0.0
-	var cell_area := cell_size * cell_size
+	var any := false
 	for z in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			if Vector2(x, z).distance_to(g) >= r_cells:
 				continue
 			var i := _idx(x, z)
-			var t := minf(height[i] - local_target, loose[i])
+			if loose[i] <= 1e-4:
+				continue
+			# Only cells the contact actually bears on get compacted.
+			if compact_amount > 0.0 and compaction[i] < 1.0 and height[i] > local_target - 0.05:
+				compaction[i] = minf(1.0, compaction[i] + compact_amount)
+				_update_cell_tan(i)
+				any = true
+			# Rolled material carries the load instead of being shoved aside.
+			var t := minf(height[i] - local_target, loose[i]) * (1.0 - compaction[i]) * displace
 			if t > 1e-4:
 				total += _remove(i, t, mix).x
+	if any:
+		_mark_dirty(rect.grow(1))
 	if total <= 0.0:
 		return 0.0
 	_touch(rect)
@@ -205,6 +225,13 @@ func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3) ->
 	deposit(world_pos + off, radius * 0.6, total * 0.5, mix)
 	deposit(world_pos - off, radius * 0.6, total * 0.5, mix)
 	return total
+
+
+## Mean compaction of loose material within [param radius] (for jobs/HUD).
+func compaction_at(world_pos: Vector3) -> float:
+	var g := _world_to_grid(world_pos)
+	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
+	return compaction[i] if loose[i] > 1e-4 else 0.0
 
 
 ## Removes up to [param depth] metres of material in a soft circle of
@@ -291,6 +318,8 @@ func _remove(i: int, t: float, out_mix: Array[float]) -> Vector2:
 			if track:
 				out_mix[m] += take * cell_area
 		loose[i] -= from_loose
+		if loose[i] <= 1e-6:
+			compaction[i] = 0.0
 	var from_solid := t - from_loose
 	if from_solid > 0.0 and track:
 		var top := height[i] - from_loose
@@ -333,6 +362,7 @@ func deposit(world_pos: Vector3, radius: float, volume: float, mix: Array[float]
 	var h_total := volume / (cell_size * cell_size)
 	for i in weights:
 		var add: float = h_total * weights[i] / total_w
+		compaction[i] *= loose[i] / (loose[i] + add)  # fresh spoil is uncompacted
 		height[i] += add
 		loose[i] += add
 		for m in Soil.COUNT:
@@ -361,9 +391,12 @@ func _update_cell_tan(i: int) -> void:
 		_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
 		return
 	var acc := 0.0
+	var acc_s := 0.0
 	for m in Soil.COUNT:
 		acc += _tan_loose[m] * loose_mat[i * 4 + m]
-	_tan_cell[i] = acc / t
+		acc_s += _tan_solid[m] * loose_mat[i * 4 + m]
+	# Well-rolled fill behaves almost like undisturbed ground.
+	_tan_cell[i] = lerpf(acc, acc_s * compacted_strength, compaction[i]) / t
 
 
 ## Runs settling until the terrain is at rest (or [param max_iterations]).
@@ -466,6 +499,7 @@ func _settle_step() -> void:
 							var mv := loose_mat[hi * 4 + q] * f
 							loose_mat[hi * 4 + q] -= mv
 							loose_mat[lo * 4 + q] += mv
+						compaction[lo] *= loose[lo] / (loose[lo] + m)
 						height[hi] -= m
 						loose[hi] -= m
 						height[lo] += m
@@ -528,6 +562,8 @@ func _generate_initial() -> void:
 	loose_mat.resize(n * n * 4)
 	loose_mat.fill(0.0)
 	grass.resize(n * n)
+	compaction.resize(n * n)
+	compaction.fill(0.0)
 	orig.resize(n * n)
 	sand_mask.resize(n * n)
 	_tan_cell.resize(n * n)
@@ -651,6 +687,7 @@ func _build_chunk(cx: int, cz: int) -> void:
 					var lc := Color(0, 0, 0)
 					for m in Soil.COUNT:
 						lc += Soil.COLOR_LOOSE[m] * (loose_mat[i * 4 + m] / l)
+					lc = lc.darkened(compaction[i] * 0.18)
 					col = col.lerp(lc, clampf(l / 0.06, 0.0, 1.0))
 				col.a = 1.0
 			colors[k] = col
