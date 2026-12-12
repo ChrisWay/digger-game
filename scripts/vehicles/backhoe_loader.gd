@@ -280,9 +280,12 @@ func _apply_joints() -> void:
 
 
 func _show_load(mesh: MeshInstance3D, soil: BucketSoil) -> void:
-	var f := clampf(soil.fill / soil.capacity, 0.0, 1.2)
+	var f := clampf(soil.fill / soil.capacity, 0.0, 1.0)
 	mesh.visible = f > 0.02
-	mesh.scale = Vector3(1.0, maxf(f, 0.05), 1.0)
+	if mesh.visible and absf(f - float(mesh.get_meta("shown", -1.0))) > 0.01:
+		mesh.set_meta("shown", f)
+		mesh.mesh = Machine.bucket_load_mesh(mesh.get_meta("interior"), mesh.get_meta("up"),
+				mesh.get_meta("half_width"), f)
 	if mesh.visible:
 		(mesh.material_override as StandardMaterial3D).albedo_color = Soil.mix_color(soil.load_mix)
 
@@ -365,8 +368,9 @@ func _build_rig() -> void:
 	_loader_bucket.position = Vector3(0.0, 0.0, -loader_arm_length)
 	_loader_arm.add_child(_loader_bucket)
 	_build_loader_bucket(_loader_bucket, dark, steel)
-	_loader_load = _make_load(_loader_bucket, Vector3(0.0, -0.3, -loader_bucket_depth * 0.45),
-			Vector3(loader_bucket_width * 0.44, 0.3, loader_bucket_depth * 0.42))
+	# Soil lies on the floor and fills upward, inside the profile closed
+	# off by the mouth.
+	_loader_load = _make_load(_loader_bucket, _loader_profile(), Vector2(0.0, 1.0), loader_bucket_width * 0.5)
 	for side in [-1.0, 1.0]:
 		_add_ram(self, Vector3(side * 0.62, 0.95, cab_z - 1.0), _loader_arm,
 				Vector3(side * 0.62, -0.1, -loader_arm_length * 0.45), yellow, chrome, 1.6)
@@ -411,30 +415,48 @@ func _build_rig() -> void:
 	_hoe_bucket.position = Vector3(0.0, 0.0, -hoe_stick_length)
 	_hoe_stick.add_child(_hoe_bucket)
 	_build_hoe_bucket(_hoe_bucket, dark, steel)
-	_hoe_load = _make_load(_hoe_bucket, Vector3(0.0, hoe_bucket_length * 0.15, -hoe_bucket_length * 0.5),
-			Vector3(hoe_bucket_width * 0.42, hoe_bucket_length * 0.2, hoe_bucket_length * 0.38))
+	# Soil packs against the curved back (+Y) and fills toward the mouth.
+	_hoe_load = _make_load(_hoe_bucket, _hoe_profile(), Vector2(0.0, -1.0), hoe_bucket_width * 0.5)
 	_add_ram(swing, Vector3(0.0, -0.25, -0.1), _hoe_boom, Vector3(0.0, 0.0, -hoe_boom_length * 0.35), yellow, chrome, 1.4)
 	_add_ram(_hoe_boom, bend + Vector3(0.0, 0.12, 0.0), _hoe_stick, Vector3(0.0, 0.0, 0.3), yellow, chrome, 1.3)
 	_add_ram(_hoe_stick, Vector3(0.0, 0.15, -0.1), _hoe_bucket, Vector3(0.0, 0.15, 0.08), yellow, chrome, 1.2)
 
 
-func _make_load(parent: Node3D, pos: Vector3, size: Vector3) -> MeshInstance3D:
-	var holder := Node3D.new()
-	holder.position = pos
-	parent.add_child(holder)
+## The load shown in a bucket: a mesh rebuilt to the bucket's inside as the
+## fill changes (see Machine.bucket_load_mesh). It used to be a scaled
+## sphere, which poked out through the bottom of the buckets.
+func _make_load(parent: Node3D, profile: PackedVector2Array, up: Vector2, half_width: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 1.0
-	sm.height = 2.0
-	mi.mesh = sm
 	var m := _mat(Color(0.5, 0.37, 0.24), 0.0, 1.0)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mi.material_override = m
 	mi.set_meta("keep", true)
-	var inner := Node3D.new()
-	inner.scale = size
-	holder.add_child(inner)
-	inner.add_child(mi)
+	mi.set_meta("interior", Machine._shrink(profile, 0.94))
+	mi.set_meta("up", up)
+	mi.set_meta("half_width", half_width * 0.95)
+	mi.visible = false
+	parent.add_child(mi)
 	return mi
+
+
+## Front bucket cross-section (z, y): back plate round to the cutting edge.
+## As a closed polygon, its last edge is the open mouth.
+func _loader_profile() -> PackedVector2Array:
+	var d := loader_bucket_depth
+	return PackedVector2Array([
+		Vector2(0.0, 0.25), Vector2(0.03, 0.05), Vector2(-0.01, -0.15), Vector2(-0.09, -0.3),
+		Vector2(-0.2, -0.37), Vector2(-0.33, -0.38), Vector2(-d, -0.38)])
+
+
+## Backhoe bucket cross-section (z, y): the curved back from the pivot to
+## the cutting edge; closed, its last edge is the open mouth.
+func _hoe_profile() -> PackedVector2Array:
+	var L := hoe_bucket_length
+	var out := PackedVector2Array()
+	for k in 11:
+		var t := float(k) / 10.0
+		out.append(Vector2(-L * t, sin(t * PI) * L * 0.55 + t * 0.03))
+	return out
 
 
 ## Front bucket: flat floor ending in the cutting edge, curved back, sides.
@@ -445,9 +467,7 @@ func _build_loader_bucket(parent: Node3D, mat: Material, edge_mat: Material) -> 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Profile (z, y) from the top of the back plate round to the cutting edge.
-	var profile := PackedVector2Array([
-		Vector2(0.0, 0.25), Vector2(0.03, 0.05), Vector2(-0.01, -0.15), Vector2(-0.09, -0.3),
-		Vector2(-0.2, -0.37), Vector2(-0.33, -0.38), Vector2(-d, -0.38)])
+	var profile := _loader_profile()
 	for k in profile.size() - 1:
 		var a := profile[k]
 		var b := profile[k + 1]
@@ -476,10 +496,7 @@ func _build_hoe_bucket(parent: Node3D, mat: Material, edge_mat: Material) -> voi
 	var L := hoe_bucket_length
 	var hw := hoe_bucket_width * 0.5
 	var segs := 10
-	var profile := PackedVector2Array()
-	for k in segs + 1:
-		var t := float(k) / segs
-		profile.append(Vector2(-L * t, sin(t * PI) * L * 0.55 + t * 0.03))
+	var profile := _hoe_profile()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for k in segs:

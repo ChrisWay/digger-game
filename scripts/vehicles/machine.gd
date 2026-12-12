@@ -394,7 +394,7 @@ func _supported_polygon() -> PackedVector2Array:
 	return keep if keep.size() >= 2 else poly
 
 
-func _poly_area(poly: PackedVector2Array) -> float:
+static func _poly_area(poly: PackedVector2Array) -> float:
 	var a := 0.0
 	for k in poly.size():
 		var p := poly[k]
@@ -602,3 +602,77 @@ static func merge_static_meshes(root: Node) -> int:
 				mi.queue_free()
 				removed += 1
 	return removed
+
+
+## The soil in a bucket as a mesh. [param interior] is the inside of the
+## bucket's cross-section (z, y) in its local space, as a closed polygon;
+## the soil fills it from the side opposite [param up] (the direction the
+## soil surface faces, also in (z, y)) until it covers [param f] of its area,
+## and is extruded across the bucket's width (x = ±[param half_width]).
+## Shaping the load to the bucket keeps it from poking out through the shell.
+static func bucket_load_mesh(interior: PackedVector2Array, up: Vector2, half_width: float, f: float) -> ArrayMesh:
+	var lo := INF
+	var hi := -INF
+	for p in interior:
+		lo = minf(lo, p.dot(up))
+		hi = maxf(hi, p.dot(up))
+	var target := absf(_poly_area(interior)) * clampf(f, 0.0, 1.0)
+	var a := lo
+	var b := hi
+	for i in 24:
+		var mid := (a + b) * 0.5
+		if absf(_poly_area(_clip_below(interior, up, mid))) < target:
+			a = mid
+		else:
+			b = mid
+	var sec := _clip_below(interior, up, b)
+	if sec.size() < 3:
+		return null
+	var tris := Geometry2D.triangulate_polygon(sec)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-half_width, half_width]:
+		for k in tris.size():
+			var p := sec[tris[k]]
+			st.add_vertex(Vector3(side, p.y, p.x))
+	for k in sec.size():
+		var p := sec[k]
+		var q := sec[(k + 1) % sec.size()]
+		var l := Vector3(-half_width, 0.0, 0.0)
+		var r := Vector3(half_width, 0.0, 0.0)
+		var pv := Vector3(0.0, p.y, p.x)
+		var qv := Vector3(0.0, q.y, q.x)
+		st.add_vertex(pv + l); st.add_vertex(pv + r); st.add_vertex(qv + l)
+		st.add_vertex(pv + r); st.add_vertex(qv + r); st.add_vertex(qv + l)
+	st.generate_normals()
+	return st.commit()
+
+
+## The part of [param poly] where p · [param up] <= [param level]
+## (Sutherland-Hodgman against one half-plane).
+static func _clip_below(poly: PackedVector2Array, up: Vector2, level: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := poly.size()
+	for k in n:
+		var p := poly[k]
+		var q := poly[(k + 1) % n]
+		var dp := p.dot(up) - level
+		var dq := q.dot(up) - level
+		if dp <= 0.0:
+			out.append(p)
+		if (dp < 0.0 and dq > 0.0) or (dp > 0.0 and dq < 0.0):
+			out.append(p + (q - p) * (dp / (dp - dq)))
+	return out
+
+
+## [param poly] shrunk towards its centre by [param k] (so a load sits just
+## inside the shell instead of z-fighting with it).
+static func _shrink(poly: PackedVector2Array, k: float) -> PackedVector2Array:
+	var c := Vector2.ZERO
+	for p in poly:
+		c += p
+	c /= maxf(poly.size(), 1)
+	var out := PackedVector2Array()
+	for p in poly:
+		out.append(c + (p - c) * k)
+	return out
