@@ -14,6 +14,9 @@ extends Node3D
 @export var display_name := "Machine"
 ## Steepest slope (pitch or roll) the machine will drive onto.
 @export var max_climb_deg := 32.0
+## How much one pass over loose fill compacts it (0..1). Rubber tyres
+## knead better than tracks; a vibrating roller is best (GUESSES).
+@export var compaction_per_pass := 0.15
 
 @export_group("Paint")
 @export var paint := Color(0.96, 0.66, 0.08)
@@ -82,20 +85,34 @@ func _set_hydraulics(joints: Array[float], at_stop: int, travel: float, resistan
 	engine_load = clampf(hydraulic_flow * 0.7 + absf(travel) * 0.6 + relief_valve * 0.5, 0.0, 1.0)
 
 
-## Ground contacts as [local position, radius] pairs (tracks, tyres).
+## Ground contacts as [local position, radius, contacts in a row, share of
+## over-pressed fill shoved aside] (tracks, tyres, drums). A track is several
+## contacts in a row along its length. The last two entries are optional.
 func _contacts() -> Array:
 	return []
 
 
 ## Presses loose material under every contact down to the machine's footing,
-## pushing it out to the sides. Call after the machine has moved.
-func _make_ruts() -> void:
+## pushing it out to the sides and compacting it. [param moved] is how far
+## the machine travelled this step. Call after the machine has moved.
+func _make_ruts(moved: float) -> void:
 	var side := global_basis.x
 	side.y = 0.0
 	side = side.normalized()
 	for c in _contacts():
 		var p: Vector3 = global_transform * (c[0] as Vector3)
-		_terrain.press(p, c[1], p.y, side)
+		var r: float = c[1]
+		var in_row: int = c[2] if c.size() > 2 else 1
+		var displace: float = 1.0
+		if c.size() > 3:
+			# A drum shoves its share aside once per pass, spread over the
+			# frames it spends on each cell (tracks and tyres cut the rut
+			# immediately).
+			displace = minf(1.0, (c[3] as float) * moved / (2.0 * r))
+		# Spread one pass's compaction over the time a cell spends under the
+		# contact patch(es).
+		var amount := compaction_per_pass * moved / (2.0 * r) / in_row
+		_terrain.press(p, r, p.y, side, amount, displace)
 
 
 ## Moves the machine without crossing slopes it can't climb: tries the move,
@@ -116,7 +133,7 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float) -> bool:
 		_yaw = old_yaw
 		_follow_ground(1.0)
 		return false
-	_make_ruts()
+	_make_ruts(old_pos.distance_to(global_position) + absf(new_yaw - old_yaw) * _foot_half_length)
 	return true
 
 

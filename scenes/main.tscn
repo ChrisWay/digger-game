@@ -1,4 +1,4 @@
-[gd_scene load_steps=22 format=3]
+[gd_scene load_steps=24 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="0_main"]
 [ext_resource type="Script" path="res://scripts/terrain/dig_terrain.gd" id="1_terrain"]
@@ -16,6 +16,8 @@
 [ext_resource type="Script" path="res://scripts/jobs/job_board.gd" id="13_board"]
 [ext_resource type="Script" path="res://scripts/audio/machine_audio.gd" id="14_audio"]
 [ext_resource type="Script" path="res://scripts/world/weather.gd" id="15_weather"]
+[ext_resource type="Script" path="res://scripts/vehicles/roller.gd" id="16_roller"]
+[ext_resource type="Script" path="res://scripts/jobs/compact_job.gd" id="17_compact"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.82, 1)
@@ -75,6 +77,12 @@ terrain_path = NodePath("../../Terrain")
 particles_path = NodePath("../../SoilParticles")
 preset = 2
 
+[node name="Roller" type="Node3D" parent="Machines"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -6, 0, 14)
+script = ExtResource("16_roller")
+terrain_path = NodePath("../../Terrain")
+particles_path = NodePath("../../SoilParticles")
+
 [node name="DumpTruck" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 17, 0, 2)
 script = ExtResource("8_truck")
@@ -107,6 +115,12 @@ script = ExtResource("12_truckjob")
 title = "Load the trucks"
 brief = "20 t excavator: fill three tipper trucks (4 m³ each). Dig next to the truck, swing over the body and dump."
 truck_path = NodePath("../../DumpTruck")
+
+[node name="RollFill" type="Node3D" parent="Jobs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0, 20)
+script = ExtResource("17_compact")
+title = "Roll the fill"
+brief = "Roller: a 30 cm layer of fill has been spread on the pad. Roll it until it's compacted (vibration on, overlapping passes)."
 
 [node name="CameraRig" type="Node3D" parent="."]
 script = ExtResource("2_camera")

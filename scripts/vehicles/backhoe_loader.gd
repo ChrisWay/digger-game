@@ -81,6 +81,7 @@ func _ready() -> void:
 	_foot_half_length = wheelbase * 0.5
 	_foot_half_width = axle_track * 0.5
 	max_climb_deg = 28.0
+	compaction_per_pass = 0.22
 	loader_soil.capacity = loader_capacity
 	loader_soil.width = loader_bucket_width
 	loader_soil.edge_local = Vector3(0.0, -0.38, -loader_bucket_depth)

@@ -148,7 +148,7 @@ func _contacts() -> Array:
 	for side in [-1.0, 1.0]:
 		for k in 4:
 			var z := (k / 3.0 - 0.5) * (track_length - track_height)
-			out.append([Vector3(side * track_gauge * 0.5, 0.0, z), track_width * 0.55])
+			out.append([Vector3(side * track_gauge * 0.5, 0.0, z), track_width * 0.55, 4])
 	return out
 
 

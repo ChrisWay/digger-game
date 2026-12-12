@@ -86,6 +86,23 @@ func _physics_process(_dt: float) -> bool:
 	tj._physics_process(0.016)
 	check(truck.loads_delivered == 3, "%d loads delivered" % truck.loads_delivered)
 	check(tj.done, "job complete")
+
+	print("roll the fill")
+	board._select(4)
+	var cj: CompactJob = board.jobs[4]
+	cj._check_timer = 0.0
+	cj._physics_process(0.016)
+	var fill := 0.0
+	for i in cj._cells:
+		fill += t.loose[i]
+	fill /= maxf(cj._cells.size(), 1)
+	check(fill > 0.15, "fill spread on the pad (mean %.0f cm)" % (fill * 100.0))
+	check(cj.progress < 0.2, "starts uncompacted (%d%%)" % roundi(cj.progress * 100))
+	for i in cj._cells:
+		t.compaction[i] = 1.0
+	cj._check_timer = 0.0
+	cj._physics_process(0.016)
+	check(cj.done, "complete once rolled")
 	if failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if failures > 0 else 0)
