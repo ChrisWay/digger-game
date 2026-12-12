@@ -84,22 +84,36 @@ func in_flight_volume() -> float:
 func _physics_process(delta: float) -> void:
 	var k := 0
 	var g := Vector3(0.0, -gravity, 0.0)
+	var containers := get_tree().get_nodes_in_group("soil_containers")
 	while k < _count:
 		_vel[k] += g * delta
 		_pos[k] += _vel[k] * delta
+		var caught := false
+		if _vel[k].y < 0.0:
+			for c in containers:
+				if c.try_catch(_pos[k], _vol[k], _mat[k]):
+					caught = true
+					break
 		var ground := _terrain.get_height_at(_pos[k])
+		if caught:
+			_remove(k)
+			continue
 		if _pos[k].y <= ground:
 			var r := pow(_vol[k], 1.0 / 3.0) * 1.5
 			_terrain.deposit(_pos[k], maxf(r, _terrain.cell_size), _vol[k], Soil.pure(_mat[k]))
-			_count -= 1
-			_pos[k] = _pos[_count]
-			_vel[k] = _vel[_count]
-			_vol[k] = _vol[_count]
-			_color[k] = _color[_count]
-			_mat[k] = _mat[_count]
+			_remove(k)
 			continue
 		k += 1
 	_update_visuals()
+
+
+func _remove(k: int) -> void:
+	_count -= 1
+	_pos[k] = _pos[_count]
+	_vel[k] = _vel[_count]
+	_vol[k] = _vol[_count]
+	_color[k] = _color[_count]
+	_mat[k] = _mat[_count]
 
 
 func _update_visuals() -> void:
