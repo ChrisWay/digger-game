@@ -5,7 +5,9 @@ extends Node3D
 ##   CAB    - operator's view from the seat (looks where the house faces).
 ##   FREE   - RTS-style free camera for the debug terrain brush.
 ## In every mode: middle-mouse drag orbits / looks, wheel zooms.
-## In FREE: Shift + middle-mouse drag or WASD pans, Q / E rotate.
+## In FREE: Shift + middle-mouse drag or WASD pans, Q / E rotate. On a
+## gamepad the left stick pans, the right stick orbits and the triggers zoom
+## (the machine is parked in this mode, so the sticks are free).
 
 enum Mode { FOLLOW, CAB, FREE }
 
@@ -95,11 +97,43 @@ func _process(delta: float) -> void:
 			rot -= 1.0
 		yaw_deg += rot * 90.0 * delta
 		if move != Vector2.ZERO:
-			_pan(move.normalized() * pan_speed * delta * (distance / 18.0))
+			move = move.normalized()
+		# Gamepad: left stick pans (analogue, so partial tilt pans slowly),
+		# right stick orbits, RT zooms in and LT out.
+		var pad := _pad_axes()
+		move += Vector2(pad[0], pad[1])
+		if move.length() > 1.0:
+			move = move.normalized()
+		if move != Vector2.ZERO:
+			_pan(move * pan_speed * delta * (distance / 18.0))
+		yaw_deg -= pad[2] * 120.0 * delta
+		pitch_deg = clampf(pitch_deg + pad[3] * 80.0 * delta, -5.0, 89.0)  # like dragging the mouse
+		if pad[4] != 0.0:
+			distance = clampf(distance * pow(2.0, pad[4] * delta * 1.5), min_distance, max_distance)
 	elif _follow:
 		# Smoothly track the machine so small bumps don't shake the view.
 		_focus = _focus.lerp(_follow.get_focus_point(), clampf(delta * 6.0, 0.0, 1.0))
 	_apply()
+
+
+## [left x, left y, right x, right y, zoom] from the first connected
+## gamepad, with a dead zone; zoom > 0 moves out (LT), < 0 moves in (RT).
+func _pad_axes() -> Array[float]:
+	var out: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+	var pads := Input.get_connected_joypads()
+	var id: int = pads[0] if not pads.is_empty() else 0
+	var axes := [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]
+	for k in 4:
+		out[k] = _dead(Input.get_joy_axis(id, axes[k]))
+	out[4] = _dead(Input.get_joy_axis(id, JOY_AXIS_TRIGGER_LEFT)) - _dead(Input.get_joy_axis(id, JOY_AXIS_TRIGGER_RIGHT))
+	return out
+
+
+func _dead(v: float) -> float:
+	const DZ := 0.15
+	if absf(v) < DZ:
+		return 0.0
+	return signf(v) * (absf(v) - DZ) / (1.0 - DZ)
 
 
 func _pan(screen_move: Vector2) -> void:

@@ -74,7 +74,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 
 In **free camera** mode the machine is parked and a debug terrain brush is
 active: left mouse digs, right mouse dumps, `[` `]` resize, `I` toggles an
-infinite bucket, `1`-`4` pick its material (topsoil, clay, sand, gravel), `WASD` / `Q` `E` move the camera.
+infinite bucket, `1`-`4` pick its material (topsoil, clay, sand, gravel), `WASD` / `Q` `E` move the camera. On a gamepad, the left stick pans, the right stick orbits, and RT / LT zoom in and out.
 
 On the backhoe loader facing front, `W`/`S` are throttle and brake/reverse,
 `A`/`D` steer, `I`/`K` lift the loader arms and `J`/`L` curl and dump the
