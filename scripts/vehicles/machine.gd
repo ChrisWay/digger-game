@@ -31,6 +31,10 @@ extends Node3D
 @export var trim := Color(0.13, 0.13, 0.14)
 
 var _terrain: DigTerrain
+## Microseconds all machines spent in their physics step since the F3
+## overlay last read it.
+static var stats_us := 0
+var _frame_t0 := 0
 var _particles: SoilParticles
 var _yaw := 0.0
 var _ground_y := 0.0
@@ -227,6 +231,7 @@ func stability_text() -> String:
 ## Call first in _physics_process: puts the machine back on its ground pose
 ## so movement and ground following ignore the tip.
 func _begin_frame() -> void:
+	_frame_t0 = Time.get_ticks_usec()
 	if tip_angle > 0.0 or tipped_over:
 		global_transform = _ground_xform
 
@@ -235,6 +240,11 @@ func _begin_frame() -> void:
 ## against the support polygon, runs the tipping dynamics and tilts the
 ## machine about the pivot edge.
 func _update_stability(delta: float) -> void:
+	_stability_body(delta)
+	stats_us += Time.get_ticks_usec() - _frame_t0
+
+
+func _stability_body(delta: float) -> void:
 	if delta <= 0.0:
 		return
 	_ground_xform = global_transform

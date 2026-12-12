@@ -72,6 +72,50 @@ namespace DiggerGame
         /// window). Returns the passes done; active is updated and dirty covers
         /// every cell that was written to.
         /// </summary>
+        /// <summary>
+        /// Copies of the per-cell values that settling can change, taken
+        /// before a Run so Changed can tell which cells moved.
+        /// </summary>
+        public static SettleWindow Snapshot(SettleWindow win)
+        {
+            return new SettleWindow
+            {
+                Rect = win.Rect,
+                Height = (float[])win.Height.Clone(), Loose = (float[])win.Loose.Clone(),
+                TanCell = (float[])win.TanCell.Clone(), LooseMat = (float[])win.LooseMat.Clone(),
+                Compaction = (float[])win.Compaction.Clone(), Grass = (byte[])win.Grass.Clone(),
+            };
+        }
+
+        /// <summary>
+        /// Window indices of the cells inside dirty (grid coordinates) whose
+        /// height, loose depth, slope limit, loose mix, compaction or grass differs from the
+        /// Snapshot taken before Run.
+        /// </summary>
+        public static int[] Changed(SettleWindow win, GridRect dirty, SettleWindow before)
+        {
+            if (!dirty.HasArea)
+                return System.Array.Empty<int>();
+            float[] h0 = before.Height, l0 = before.Loose, t0 = before.TanCell, m0 = before.LooseMat;
+            float[] c0 = before.Compaction;
+            byte[] g0 = before.Grass;
+            var list = new System.Collections.Generic.List<int>();
+            int w = win.Rect.W;
+            for (int z = dirty.Z; z < dirty.EndZ; z++)
+            {
+                int k = (z - win.Rect.Z) * w + (dirty.X - win.Rect.X);
+                for (int x = 0; x < dirty.W; x++, k++)
+                {
+                    if (win.Height[k] != h0[k] || win.Loose[k] != l0[k] || win.TanCell[k] != t0[k]
+                        || win.Compaction[k] != c0[k] || win.Grass[k] != g0[k]
+                        || win.LooseMat[k * 4] != m0[k * 4] || win.LooseMat[k * 4 + 1] != m0[k * 4 + 1]
+                        || win.LooseMat[k * 4 + 2] != m0[k * 4 + 2] || win.LooseMat[k * 4 + 3] != m0[k * 4 + 3])
+                        list.Add(k);
+                }
+            }
+            return list.ToArray();
+        }
+
         public static int Run(SettleParams p, SettleWindow win, ref GridRect active, out GridRect dirty, int maxPasses)
         {
             int cells = p.Cells;
