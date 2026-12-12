@@ -10,6 +10,8 @@ extends RefCounted
 ## Volume is conserved per material throughout.
 
 var capacity := 0.06
+## A bucket heaps up to this much over its rim before it stops cutting.
+const HEAP := 1.15
 var width := 0.45
 ## Cutting edge centre, in the bucket node's local space.
 var edge_local := Vector3.ZERO
@@ -42,6 +44,8 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 	var vel := (edge - _prev_edge) / maxf(delta, 1e-4)
 	_prev_edge = edge
 	var mouth := (xf.basis * mouth_local).normalized()
+	# How much the bucket can hold at its current tilt.
+	var holds := capacity * clampf((mouth.dot(Vector3.UP) + 0.6) / 0.9, 0.0, 1.0)
 	var solid_cut := 0.0
 	var speed := vel.length()
 	if speed > 0.02:
@@ -49,34 +53,47 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 		var n := maxi(1, int(ceil(width / 0.5)))
 		var r := width / (2.0 * n) * 1.3
 		var scooping := vel.normalized().dot(mouth) > -0.2
-		var cut_mix: Array[float] = Soil.empty()
-		var cut_total := 0.0
-		for k in n:
-			var off := (float(k) + 0.5) / n - 0.5
-			var p := edge + side * off * width
-			if p.y < terrain.get_height_at(p):
-				var c := terrain.carve(p, r, p.y, INF, cut_mix)
-				cut_total += c.x
-				solid_cut += c.y
-		if cut_total > 0.0:
-			var room := maxf(capacity - fill, 0.0) if scooping else 0.0
-			var into := minf(cut_total, room)
-			var share := into / cut_total
-			for m in Soil.COUNT:
-				load_mix[m] += cut_mix[m] * share
-			fill = Soil.total(load_mix)
-			if share < 1.0:
-				var push_mix: Array[float] = Soil.empty()
-				for m in Soil.COUNT:
-					push_mix[m] = cut_mix[m] * (1.0 - share)
-				var flat := Vector3(vel.x, 0.0, vel.z)
-				var ahead := edge + (flat.normalized() if flat.length() > 1e-3 else Vector3.ZERO) * (r + 0.25)
-				terrain.deposit(ahead, maxf(width * 0.5, 0.3), cut_total - into, push_mix)
-	# Spill whatever the bucket can't hold at its current tilt.
-	var up := mouth.dot(Vector3.UP)
-	var holds := capacity * clampf((up + 0.6) / 0.9, 0.0, 1.0)
-	if fill > holds:
-		var amount := minf(fill - holds, maxf((fill - holds) * 6.0, capacity * 0.5) * delta)
+		var flat := Vector3(vel.x, 0.0, vel.z)
+		# Heel-first or sideways, the bucket can only shove soil along the
+		# ground ahead of it (back-dragging). Pressed mostly straight down
+		# or up that way, there is nowhere for it to go, so it cuts nothing:
+		# the ground just resists (see freedom()).
+		var can_push := flat.length() > speed * 0.3
+		if scooping or can_push:
+			# Scooping cuts only what the bucket can take (heaped a little over
+			# its rim). Before, a full bucket kept cutting and dropped the soil
+			# just ahead of the edge, inside the next frame's cut, so the same
+			# soil was cut and dropped again every frame and the ground
+			# flickered.
+			var limit := maxf(capacity * HEAP - fill, 0.0) if scooping else INF
+			var cut_mix: Array[float] = Soil.empty()
+			var cut_total := 0.0
+			for k in n:
+				var off := (float(k) + 0.5) / n - 0.5
+				var p := edge + side * off * width
+				if p.y < terrain.get_height_at(p) and limit - cut_total > 1e-7:
+					var c := terrain.carve(p, r, p.y, limit - cut_total, cut_mix)
+					cut_total += c.x
+					solid_cut += c.y
+			if cut_total > 0.0:
+				if scooping:
+					for m in Soil.COUNT:
+						load_mix[m] += cut_mix[m]
+					fill = Soil.total(load_mix)
+				else:
+					# Heap it up clear of the next cut so it is pushed along,
+					# not cut again on the spot.
+					var dep_r := maxf(width * 0.3, 0.2)
+					var ahead := edge + flat.normalized() * (r + dep_r + 0.1)
+					terrain.deposit(ahead, dep_r, cut_total, cut_mix)
+	# Spill whatever the bucket can't hold at its current tilt, once it is
+	# out of the ground: while the edge is buried the ground around it keeps
+	# the load in (otherwise soil would pour out of an open bucket as fast
+	# as it is cut, land in front of it and be cut again).
+	var heaped := holds * HEAP
+	var buried := edge.y < terrain.get_height_at(edge) - 0.02
+	if fill > heaped + 1e-6 and not buried:
+		var amount := minf(fill - heaped, maxf((fill - heaped) * 6.0, capacity * 0.5) * delta)
 		var poured := take(amount)
 		var lip := xf * lip_local
 		if particles:

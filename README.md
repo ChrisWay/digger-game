@@ -199,8 +199,11 @@ number. The excavator script has `MINI` and `LARGE` presets.
   up speed gradually.
 - Every bucket uses `BucketSoil` (`scripts/vehicles/bucket_soil.gd`). The
   cutting edge carves away everything above it (`DigTerrain.carve`). While
-  there is room, the soil goes into the bucket. Otherwise it heaps up in
-  front of the edge.
+  there is room, the soil goes into the bucket (heaped up to 15% over its
+  rim). Once it is full it stops cutting, and the ground just resists. While
+  the bucket is buried, the ground holds its load in. Out of the ground, it
+  pours off whatever its tilt can't hold. Dragged heel-first along the ground,
+  the bucket pushes soil ahead of it, clear of its next cut.
 - **The ground resists a buried bucket** (`BucketSoil.freedom`). Every arm
   joint, the swing and the tracks are slowed by how hard it is to push the
   bucket through the ground in the direction that motion would move it. Teeth
