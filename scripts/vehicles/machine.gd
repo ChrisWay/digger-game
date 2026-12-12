@@ -102,6 +102,18 @@ func empty_buckets() -> void:
 		b.empty()
 
 
+## How freely a joint can move given the bucket it carries: [param input]
+## turns [param pivot] about world [param axis] (right-handed, positive input
+## = positive rotation); the bucket's cutting edge then moves along
+## axis x (edge - pivot), and [method BucketSoil.freedom] says how hard that
+## is through whatever the bucket is buried in.
+func _joint_freedom(soil: BucketSoil, bucket: Node3D, pivot: Vector3, axis: Vector3, input: float) -> float:
+	if absf(input) < 0.01 or _terrain == null:
+		return 1.0
+	var edge := bucket.global_transform * soil.edge_local
+	return soil.freedom(bucket, _terrain, axis.cross(edge - pivot) * signf(input))
+
+
 ## Updates the audio-facing state from the operator's inputs. [param joints]
 ## are the arm inputs (-1..1); [param at_stop] is how many of them are pushing
 ## against an end stop; [param travel] is the drive demand.

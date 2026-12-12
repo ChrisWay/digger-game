@@ -186,24 +186,39 @@ func _physics_process(delta: float) -> void:
 	var steer_in := 0.0
 	if can_operate():
 		if rear_mode:
-			var r := hoe_soil.resistance
 			var a := Controls.axis("slew_right", "slew_left")
 			var b := Controls.axis("boom_down", "boom_up")
 			var c := Controls.axis("stick_in", "stick_out")
 			var d := Controls.axis("bucket_curl", "bucket_dump")
-			slew = clampf(slew + a * slew_speed_deg * delta, -85.0, 85.0)
-			boom = clampf(boom + b * boom_speed_deg * delta * r, -20.0, 75.0)
-			stick = clampf(stick + c * stick_speed_deg * delta * r, -165.0, -40.0)
-			bucket = clampf(bucket + d * bucket_speed_deg * delta * r, -170.0, 30.0)
-			_set_hydraulics([a, b, c, d], 0, 0.0, r)
+			# A buried bucket slows or stalls whichever motions have to force
+			# it through the ground (see BucketSoil.freedom).
+			var hs := hoe_soil
+			var fa := _joint_freedom(hs, _hoe_bucket, _kingpost.global_position, _kingpost.global_basis.y, a)
+			var fb := _joint_freedom(hs, _hoe_bucket, _hoe_boom.global_position, _hoe_boom.global_basis.x, b)
+			var fc := _joint_freedom(hs, _hoe_bucket, _hoe_stick.global_position, _hoe_stick.global_basis.x, c)
+			var fd := _joint_freedom(hs, _hoe_bucket, _hoe_bucket.global_position, _hoe_bucket.global_basis.x, d)
+			hs.resistance = minf(minf(fa, fb), minf(fc, fd))
+			slew = clampf(slew + a * slew_speed_deg * delta * fa, -85.0, 85.0)
+			boom = clampf(boom + b * boom_speed_deg * delta * fb, -20.0, 75.0)
+			stick = clampf(stick + c * stick_speed_deg * delta * fc, -165.0, -40.0)
+			bucket = clampf(bucket + d * bucket_speed_deg * delta * fd, -170.0, 30.0)
+			_set_hydraulics([a, b, c, d], 0, 0.0, hs.resistance)
 		else:
 			throttle = Controls.wheeled_throttle()
 			steer_in = Controls.wheeled_steer()
 			var b := Controls.axis("boom_down", "boom_up")
 			var d := Controls.axis("bucket_dump", "bucket_curl")
-			lift = clampf(lift + b * lift_speed_deg * delta, LIFT_MIN, LIFT_MAX)
-			tilt = clampf(tilt + d * tilt_speed_deg * delta, TILT_MIN, TILT_MAX)
-			_set_hydraulics([b, d], 0, absf(throttle), loader_soil.resistance)
+			var ls := loader_soil
+			var fb := _joint_freedom(ls, _loader_bucket, _loader_arm.global_position, _loader_arm.global_basis.x, b)
+			var fd := _joint_freedom(ls, _loader_bucket, _loader_bucket.global_position,
+					_loader_bucket.global_basis.x, d)
+			var ft := 1.0
+			if absf(throttle) > 0.01:
+				ft = ls.freedom(_loader_bucket, _terrain, -global_basis.z * signf(throttle))
+			ls.resistance = minf(minf(fb, fd), ft)
+			lift = clampf(lift + b * lift_speed_deg * delta * fb, LIFT_MIN, LIFT_MAX)
+			tilt = clampf(tilt + d * tilt_speed_deg * delta * fd, TILT_MIN, TILT_MAX)
+			_set_hydraulics([b, d], 0, absf(throttle), ls.resistance)
 	else:
 		_set_hydraulics([], 0, 0.0, 1.0)
 	_drive(throttle, steer_in, delta)
@@ -217,9 +232,11 @@ func _physics_process(delta: float) -> void:
 
 func _drive(throttle: float, steer_in: float, delta: float) -> void:
 	steer = move_toward(steer, steer_in * max_steer_deg, steer_rate_deg * delta)
-	# Pushing the loader into native ground bogs the machine down.
-	var limit := max_speed * loader_soil.resistance
-	var target := throttle * (limit if throttle >= 0.0 else max_reverse)
+	# Pushing a buried loader bucket through the ground bogs the machine down.
+	var free := 1.0
+	if absf(throttle) > 0.01:
+		free = loader_soil.freedom(_loader_bucket, _terrain, -global_basis.z * signf(throttle))
+	var target := throttle * (max_speed if throttle >= 0.0 else max_reverse) * free
 	var rate := acceleration * (2.0 if signf(target) != signf(speed) and speed != 0.0 else 1.0)
 	if throttle == 0.0:
 		rate = acceleration * 1.5  # engine braking
