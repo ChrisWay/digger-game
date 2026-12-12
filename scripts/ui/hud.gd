@@ -28,6 +28,7 @@ Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscree
             Bars: bucket load, stability (Backspace rights a tipped machine)"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
+Gamepad: left stick pan, right stick orbit, RT / LT zoom in / out
 C cycle camera   F5 reset   H hide help"""
 
 
