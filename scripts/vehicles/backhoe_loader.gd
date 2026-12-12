@@ -168,7 +168,7 @@ Gamepad: left stick slew + stick, right stick boom + bucket (ISO)"""
 Loader      I / K lift arms up / down   J / L curl / dump bucket
 V           swivel seat to the rear (backhoe, stabilisers down)
 Tip: lower the bucket flat on the ground and drive into a pile to fill it.
-Gamepad: D-pad drive, right stick loader"""
+Gamepad: RT go, LT brake / reverse, left stick steer, right stick loader"""
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -197,8 +197,8 @@ func _physics_process(delta: float) -> void:
 			bucket = clampf(bucket + d * bucket_speed_deg * delta * r, -170.0, 30.0)
 			_set_hydraulics([a, b, c, d], 0, 0.0, r)
 		else:
-			throttle = Controls.axis("drive_back", "drive_forward")
-			steer_in = Controls.axis("turn_right", "turn_left")
+			throttle = Controls.wheeled_throttle()
+			steer_in = Controls.wheeled_steer()
 			var b := Controls.axis("boom_down", "boom_up")
 			var d := Controls.axis("bucket_dump", "bucket_curl")
 			lift = clampf(lift + b * lift_speed_deg * delta, LIFT_MIN, LIFT_MAX)
