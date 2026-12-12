@@ -30,6 +30,15 @@ signal terrain_changed
 @export var chunk_cells: int = 32
 ## Scales every material's loose angle of repose (1 = values in [Soil]).
 @export_range(0.5, 1.5) var repose_scale: float = 1.0
+## How wet the ground is, 0 (dry) to 1 (saturated). Changes every
+## material's angles of repose; see [Soil]. Set by the weather.
+@export_range(0.0, 1.0) var moisture: float = 0.0:
+	set(v):
+		moisture = clampf(v, 0.0, 1.0)
+		if terrain_material is ShaderMaterial:
+			(terrain_material as ShaderMaterial).set_shader_parameter("wetness", moisture)
+		if absf(moisture - _applied_moisture) >= 0.04 or (moisture != _applied_moisture and (moisture == 0.0 or moisture == 1.0)):
+			_apply_moisture()
 ## Topsoil thickness, metres.
 @export var topsoil_depth: float = 0.35
 ## Depth below the original surface where gravel starts, metres.
@@ -43,6 +52,8 @@ signal terrain_changed
 @export var settle_iterations_per_frame: int = 10
 ## Below this height change (m) a cell counts as at rest.
 @export var settle_epsilon: float = 0.0005
+## Deepest a track or tyre sinks into loose material, metres.
+@export var sink_depth: float = 0.25
 ## Random seed for the starting landscape.
 @export var noise_seed: int = 1337
 @export var terrain_material: Material
@@ -59,6 +70,8 @@ var _tan_cell := PackedFloat32Array() ## loose repose tan per vertex (from its m
 var _tan_loose: Array[float] = []
 var _tan_solid: Array[float] = []
 var _tan_solid_min := 0.0
+var _applied_moisture := 0.0
+var _disturbed := Rect2i()  ## everything touched since the last reset
 var _active := Rect2i()        ## region still settling (empty = at rest)
 var _dirty := Rect2i()         ## region whose mesh/collision needs rebuilding
 var _chunks: Array[MeshInstance3D] = []
@@ -81,8 +94,8 @@ func _update_repose() -> void:
 	_tan_solid.resize(Soil.COUNT)
 	_tan_solid_min = INF
 	for m in Soil.COUNT:
-		_tan_loose[m] = tan(deg_to_rad(Soil.LOOSE_REPOSE_DEG[m] * repose_scale))
-		_tan_solid[m] = tan(deg_to_rad(Soil.SOLID_REPOSE_DEG[m]))
+		_tan_loose[m] = tan(deg_to_rad(Soil.loose_repose(m, moisture) * repose_scale))
+		_tan_solid[m] = tan(deg_to_rad(Soil.solid_repose(m, moisture)))
 		_tan_solid_min = minf(_tan_solid_min, _tan_solid[m])
 
 
@@ -143,6 +156,55 @@ func get_height_at(world_pos: Vector3) -> float:
 	var h01 := height[_idx(x0, z0 + 1)]
 	var h11 := height[_idx(x0 + 1, z0 + 1)]
 	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz) + global_position.y
+
+
+## Height a track or tyre settles to: loose material gives way under load,
+## so it is pressed partly down into anything loose on top (up to
+## [member sink_depth] metres). Native ground is firm.
+func get_firm_height_at(world_pos: Vector3) -> float:
+	var g := _world_to_grid(world_pos)
+	var x0 := clampi(int(floor(g.x)), 0, cells - 1)
+	var z0 := clampi(int(floor(g.y)), 0, cells - 1)
+	var fx := clampf(g.x - x0, 0.0, 1.0)
+	var fz := clampf(g.y - z0, 0.0, 1.0)
+	var h00 := _firm(_idx(x0, z0))
+	var h10 := _firm(_idx(x0 + 1, z0))
+	var h01 := _firm(_idx(x0, z0 + 1))
+	var h11 := _firm(_idx(x0 + 1, z0 + 1))
+	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz) + global_position.y
+
+
+func _firm(i: int) -> float:
+	return height[i] - minf(loose[i], sink_depth) * 0.75
+
+
+## A track or tyre at [param world_pos] pressing loose material down to
+## [param target_y]: what it displaces is shoved out to either side along
+## [param side] (a horizontal unit vector), leaving a rut with raised edges.
+## Native ground is not affected. Returns the volume displaced.
+func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3) -> float:
+	var g := _world_to_grid(world_pos)
+	var r_cells := maxf(radius / cell_size, 0.75)
+	var rect := _circle_rect(g, r_cells)
+	var local_target := target_y - global_position.y
+	var mix: Array[float] = Soil.empty()
+	var total := 0.0
+	var cell_area := cell_size * cell_size
+	for z in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if Vector2(x, z).distance_to(g) >= r_cells:
+				continue
+			var i := _idx(x, z)
+			var t := minf(height[i] - local_target, loose[i])
+			if t > 1e-4:
+				total += _remove(i, t, mix).x
+	if total <= 0.0:
+		return 0.0
+	_touch(rect)
+	var off := side * (radius + cell_size * 2.0)
+	deposit(world_pos + off, radius * 0.6, total * 0.5, mix)
+	deposit(world_pos - off, radius * 0.6, total * 0.5, mix)
+	return total
 
 
 ## Removes up to [param depth] metres of material in a soft circle of
@@ -323,6 +385,7 @@ func is_settling() -> bool:
 func reset_terrain() -> void:
 	_generate_initial()
 	_active = Rect2i()
+	_disturbed = Rect2i()
 	_rebuild_all()
 
 
@@ -331,7 +394,11 @@ func reset_terrain() -> void:
 # --------------------------------------------------------------------------
 
 func _physics_process(_delta: float) -> void:
-	for _n in settle_iterations_per_frame:
+	# Big regions (e.g. the whole worked area after rain) get fewer passes
+	# per frame so the frame rate holds; they still settle over a few seconds.
+	var area := _active.get_area()
+	var passes := settle_iterations_per_frame if area < 20000 else maxi(1, 60000 / maxi(area, 1))
+	for _n in passes:
 		if not _active.has_area():
 			break
 		_settle_step()
@@ -419,8 +486,28 @@ func _settle_step() -> void:
 	_active = _clip(changed.grow(1))
 
 
+## Re-evaluates slopes everywhere the ground has been worked, after the
+## repose angles change with moisture. Untouched natural ground is gentle
+## enough to be stable at any moisture.
+func _apply_moisture() -> void:
+	_applied_moisture = moisture
+	if _tan_loose.is_empty():
+		return
+	_update_repose()
+	if not _disturbed.has_area():
+		return
+	for z in range(_disturbed.position.y, _disturbed.end.y):
+		for x in range(_disturbed.position.x, _disturbed.end.x):
+			var i := _idx(x, z)
+			if loose[i] > 0.0:
+				_update_cell_tan(i)
+	_active = _disturbed if not _active.has_area() else _active.merge(_disturbed)
+	_mark_dirty(_disturbed)
+
+
 func _touch(rect: Rect2i) -> void:
 	var r := _clip(rect.grow(1))
+	_disturbed = r if not _disturbed.has_area() else _disturbed.merge(r)
 	_mark_dirty(r)
 	_active = r if not _active.has_area() else _active.merge(r)
 	terrain_changed.emit()

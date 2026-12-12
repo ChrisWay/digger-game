@@ -17,7 +17,7 @@ var _bar: ColorRect
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
-Tab         switch machine   M next job   F5 reset site   H hide help"""
+Tab         switch machine   M next job   R rain   F5 reset site   H hide help"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
 C cycle camera   F5 reset   H hide help"""
@@ -69,8 +69,11 @@ func _process(_delta: float) -> void:
 			cap = b.capacity
 			what = "Bucket %s / %s  %.2f t %s" % [_litres(fill), _litres(cap), b.mass_t(), _mix_text(b.load_mix)]
 		what = "%s  ·  %s  %s" % [machine.display_name, what, machine.status_text()]
-	_label.text = "%s   ·   %s   %s   FPS %d" % [MODE_NAMES[mode], what,
-			"· settling" if _terrain.is_settling() else "", Engine.get_frames_per_second()]
+	var wet := ""
+	if _terrain.moisture > 0.02:
+		wet = "· ground %d%% wet" % roundi(_terrain.moisture * 100.0)
+	_label.text = "%s   ·   %s   %s %s   FPS %d" % [MODE_NAMES[mode], what,
+			"· settling" if _terrain.is_settling() else "", wet, Engine.get_frames_per_second()]
 	_bar.size.x = 216.0 * clampf(fill / cap, 0.0, 1.0)
 	if free and not _tool.infinite_bucket:
 		_bar.color = Soil.mix_color(_tool.bucket_mix)

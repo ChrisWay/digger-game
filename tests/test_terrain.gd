@@ -19,6 +19,7 @@ func _process(_delta: float) -> bool:
 	_test_clay_trench_wall_holds()
 	_test_sand_trench_caves_in()
 	_test_undercut_wall_collapses()
+	_test_rain_slumps_clay()
 	if _failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if _failures > 0 else 0)
@@ -164,4 +165,29 @@ func _test_undercut_wall_collapses() -> void:
 	var v1: float = t.total_volume()
 	_check(s <= Soil.SOLID_REPOSE_DEG[Soil.CLAY] + 1.0, "step relaxed to %.1f deg" % s)
 	_check(absf(v1 - v0) < 1e-3, "volume conserved during collapse")
+	t.free()
+
+
+func _test_rain_slumps_clay() -> void:
+	print("rain: clay slumps, damp sand holds")
+	var t := _make_terrain(Soil.CLAY)
+	t.deposit(Vector3(-2, 0, 0), 0.3, 1.0, Soil.pure(Soil.CLAY))
+	_box_trench(t, 1.0)
+	t.settle_fully()
+	var dry := _max_slope_deg(t, false)
+	var v0: float = t.total_volume()
+	t.moisture = 1.0
+	t.settle_fully()
+	var wet := _max_slope_deg(t, false)
+	_check(dry > 75.0, "dry clay trench wall %.1f deg" % dry)
+	_check(wet <= Soil.SOLID_REPOSE_WET_DEG[Soil.CLAY] + 1.0, "after rain the walls slumped to %.1f deg" % wet)
+	_check(absf(t.total_volume() - v0) < 1e-3, "volume conserved")
+	t.free()
+	t = _make_terrain(Soil.CLAY)
+	t.deposit(Vector3.ZERO, 0.3, 1.0, Soil.pure(Soil.SAND))
+	t.settle_fully()
+	var before := _max_slope_deg(t, true)
+	t.moisture = 1.0
+	var n: int = t.settle_fully()
+	_check(n <= 1 and absf(_max_slope_deg(t, true) - before) < 0.5, "a dry sand pile doesn't move when wetted")
 	t.free()

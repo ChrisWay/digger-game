@@ -143,6 +143,15 @@ func primary_bucket() -> BucketSoil:
 	return bucket_soil
 
 
+func _contacts() -> Array:
+	var out := []
+	for side in [-1.0, 1.0]:
+		for k in 4:
+			var z := (k / 3.0 - 0.5) * (track_length - track_height)
+			out.append([Vector3(side * track_gauge * 0.5, 0.0, z), track_width * 0.55])
+	return out
+
+
 func help_text() -> String:
 	var t := """Drive       W / S   forward / back      A / D  turn
 Slew        ← / →                       Stick  ↑ out / ↓ in
@@ -164,21 +173,35 @@ func _physics_process(delta: float) -> void:
 		drive = Controls.axis("drive_back", "drive_forward")
 		turn = Controls.axis("turn_right", "turn_left")
 		var r := bucket_soil.resistance
-		slew += Controls.axis("slew_right", "slew_left") * slew_speed_deg * delta
-		boom = clampf(boom + Controls.axis("boom_down", "boom_up") * boom_speed_deg * delta * r,
-				boom_min, boom_max)
-		stick = clampf(stick + Controls.axis("stick_in", "stick_out") * stick_speed_deg * delta * r,
-				stick_min, stick_max)
-		bucket = clampf(bucket + Controls.axis("bucket_curl", "bucket_dump") * bucket_speed_deg * delta * r,
-				bucket_min, bucket_max)
-		blade_height = clampf(blade_height + Controls.axis("blade_down", "blade_up") * blade_speed * delta,
-				-0.25, 0.4)
+		var i_slew := Controls.axis("slew_right", "slew_left")
+		var i_boom := Controls.axis("boom_down", "boom_up")
+		var i_stick := Controls.axis("stick_in", "stick_out")
+		var i_bucket := Controls.axis("bucket_curl", "bucket_dump")
+		var i_blade := Controls.axis("blade_down", "blade_up")
+		var stops := 0
+		slew += i_slew * slew_speed_deg * delta
+		boom = _joint(boom, i_boom, boom_speed_deg * delta * r, boom_min, boom_max)
+		stick = _joint(stick, i_stick, stick_speed_deg * delta * r, stick_min, stick_max)
+		bucket = _joint(bucket, i_bucket, bucket_speed_deg * delta * r, bucket_min, bucket_max)
+		for pair in [[boom, i_boom, boom_min, boom_max], [stick, i_stick, stick_min, stick_max],
+				[bucket, i_bucket, bucket_min, bucket_max]]:
+			if (pair[1] > 0.1 and pair[0] >= pair[3]) or (pair[1] < -0.1 and pair[0] <= pair[2]):
+				stops += 1
+		blade_height = clampf(blade_height + i_blade * blade_speed * delta, -0.25, 0.4)
+		_set_hydraulics([i_slew, i_boom, i_stick, i_bucket, i_blade], stops, absf(drive) + absf(turn) * 0.5,
+				bucket_soil.resistance)
+	else:
+		_set_hydraulics([], 0, 0.0, 1.0)
 	_drive(drive, turn, delta)
 	_apply_joints()
 	bucket_soil.update(_bucket, _terrain, _particles, delta)
 	if _blade:
 		_blade_soil(drive)
 	_update_cylinders()
+
+
+func _joint(value: float, input: float, step: float, lo: float, hi: float) -> float:
+	return clampf(value + input * step, lo, hi)
 
 
 func _drive(drive: float, turn: float, delta: float) -> void:

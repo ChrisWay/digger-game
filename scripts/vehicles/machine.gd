@@ -26,6 +26,10 @@ var _ground_y := 0.0
 var _pitch := 0.0
 var _roll := 0.0
 var _initialised := false
+## 0..1 engine demand, oil flow and end-stop pressure, for [MachineAudio].
+var engine_load := 0.0
+var hydraulic_flow := 0.0
+var relief_valve := 0.0
 var _cab_eye: Node3D
 var _cylinders: Array = []
 ## Ground contact footprint used by [method _follow_ground].
@@ -66,6 +70,34 @@ func empty_buckets() -> void:
 		b.empty()
 
 
+## Updates the audio-facing state from the operator's inputs. [param joints]
+## are the arm inputs (-1..1); [param at_stop] is how many of them are pushing
+## against an end stop; [param travel] is the drive demand.
+func _set_hydraulics(joints: Array[float], at_stop: int, travel: float, resistance: float) -> void:
+	var flow := 0.0
+	for j in joints:
+		flow += absf(j)
+	hydraulic_flow = clampf(flow / 2.0, 0.0, 1.0)
+	relief_valve = clampf(at_stop + (1.0 - resistance) * 1.5, 0.0, 1.0)
+	engine_load = clampf(hydraulic_flow * 0.7 + absf(travel) * 0.6 + relief_valve * 0.5, 0.0, 1.0)
+
+
+## Ground contacts as [local position, radius] pairs (tracks, tyres).
+func _contacts() -> Array:
+	return []
+
+
+## Presses loose material under every contact down to the machine's footing,
+## pushing it out to the sides. Call after the machine has moved.
+func _make_ruts() -> void:
+	var side := global_basis.x
+	side.y = 0.0
+	side = side.normalized()
+	for c in _contacts():
+		var p: Vector3 = global_transform * (c[0] as Vector3)
+		_terrain.press(p, c[1], p.y, side)
+
+
 ## Moves the machine without crossing slopes it can't climb: tries the move,
 ## and undoes it if the new pose is too steep and getting steeper.
 func _try_move(new_pos: Vector3, new_yaw: float, blend: float) -> bool:
@@ -84,6 +116,7 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float) -> bool:
 		_yaw = old_yaw
 		_follow_ground(1.0)
 		return false
+	_make_ruts()
 	return true
 
 
@@ -108,7 +141,7 @@ func _follow_ground(blend: float) -> void:
 			for k in 3:
 				var along: float = end * _foot_half_length * (1.0 - k * 0.33)
 				var off := basis_yaw * Vector3(side * _foot_half_width, 0.0, -along)
-				best = maxf(best, _terrain.get_height_at(global_position + off))
+				best = maxf(best, _terrain.get_firm_height_at(global_position + off))
 			h[corner] = best
 			corner += 1
 	var front: float = (h[0] + h[1]) * 0.5
