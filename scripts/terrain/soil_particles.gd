@@ -19,6 +19,8 @@ var _vol := PackedFloat32Array()
 var _color := PackedColorArray()
 var _mat := PackedByteArray()
 var _count := 0
+## Microseconds spent since the F3 overlay last read it.
+var stats_us := 0
 var _rng := RandomNumberGenerator.new()
 ## Optional: told how much soil landed each frame (for sound).
 var audio: MachineAudio
@@ -85,6 +87,12 @@ func in_flight_volume() -> float:
 
 
 func _physics_process(delta: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_step(delta)
+	stats_us += Time.get_ticks_usec() - t0
+
+
+func _step(delta: float) -> void:
 	var k := 0
 	var g := Vector3(0.0, -gravity, 0.0)
 	var containers := get_tree().get_nodes_in_group("soil_containers")

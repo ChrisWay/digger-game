@@ -49,6 +49,9 @@ signal terrain_changed
 @export var sand_bottom: float = 1.8
 ## Hard floor that cannot be dug through (metres, world Y).
 @export var floor_height: float = -4.0
+## Time (ms) per physics frame spent re-checking slopes after the ground's
+## wetness changes (rain soaking in, or drying out).
+@export var moisture_budget_ms: float = 1.5
 ## Settling passes run per physics frame while material is still moving.
 @export var settle_iterations_per_frame: int = 10
 ## Below this height change (m) a cell counts as at rest.
@@ -92,8 +95,15 @@ var _tan_loose: Array[float] = []
 var _tan_solid: Array[float] = []
 var _tan_solid_min := 0.0
 var _applied_moisture := 0.0
+var _moist_sweep := Rect2i()  ## region still to re-check after a moisture change
+var _moist_row := 0
+var _moist_again := false
 var _disturbed := Rect2i()  ## everything touched since the last reset
-var _active := Rect2i()        ## region still settling (empty = at rest)
+var _active := Rect2i()        ## region being settled now (empty = at rest)
+## Other regions still settling. Far-apart work (a pit here, a spoil heap
+## over there, rain loosening slopes all over the site) stays in separate
+## rects instead of one rect spanning everything between them.
+var _regions: Array[Rect2i] = []
 var _chunks: Array[MeshInstance3D] = []
 var _chunk_lod := PackedInt32Array()     ## detail level each chunk is built at
 var _lod_indices: Array[PackedInt32Array] = []
@@ -110,6 +120,11 @@ var stats_mesh_ms := 0.0
 var stats_passes := 0
 var stats_chunks := 0
 var stats_wait := 0  ## frames the oldest waiting chunk has been queued
+var stats_cells_copied := 0  ## cells copied back from the C# solver last call
+var stats_moisture_ms := 0.0
+var _native_skip := 0
+var _chunk_us := 0.0  ## smoothed time to rebuild one chunk
+var _native_owed := 0
 var _pending := {}  ## chunk index -> frame it was first marked dirty
 var _frame := 0
 
@@ -471,6 +486,7 @@ func _update_cell_tan(i: int) -> void:
 ## Runs settling until the terrain is at rest (or [param max_iterations]).
 ## Handy for tests and for loading; gameplay uses the per-frame budget.
 func settle_fully(max_iterations: int = 10000) -> int:
+	_moisture_sweep(-1.0)
 	var n := 0
 	while _active.has_area() and n < max_iterations:
 		if _solver:
@@ -478,18 +494,65 @@ func settle_fully(max_iterations: int = 10000) -> int:
 		else:
 			_settle_step()
 			n += 1
+		_next_region()
 	_flush_dirty()
 	return n
 
 
 func is_settling() -> bool:
-	return _active.has_area()
+	return _active.has_area() or not _regions.is_empty()
+
+
+## Total cells in all regions still settling (for the F3 overlay).
+func settling_cells() -> int:
+	var c := _active.get_area()
+	for r in _regions:
+		c += r.get_area()
+	return c
+
+
+## Adds [param rect] to the settling work: merged into a nearby region when
+## that doesn't waste much, otherwise kept as a region of its own.
+func _activate(rect: Rect2i) -> void:
+	if not rect.has_area():
+		return
+	if not _active.has_area():
+		_active = rect
+		return
+	if _worth_merging(_active, rect):
+		_active = _active.merge(rect)
+		return
+	for k in _regions.size():
+		if _worth_merging(_regions[k], rect):
+			_regions[k] = _regions[k].merge(rect)
+			return
+	if _regions.size() >= 12:
+		# Too many scattered regions: fold it into the oldest one.
+		_regions[0] = _regions[0].merge(rect)
+		return
+	_regions.append(rect)
+
+
+func _worth_merging(a: Rect2i, b: Rect2i) -> bool:
+	var m := a.merge(b)
+	return m.get_area() <= (a.get_area() + b.get_area()) * 1.3 + 1024
+
+
+## Moves on to the next settling region (round robin), dropping the current
+## one if it has come to rest.
+func _next_region() -> void:
+	if _regions.is_empty():
+		return
+	if _active.has_area():
+		_regions.append(_active)
+	_active = _regions.pop_front()
 
 
 ## Regenerates the starting landscape.
 func reset_terrain() -> void:
 	_generate_initial()
 	_active = Rect2i()
+	_regions.clear()
 	_disturbed = Rect2i()
 	_rebuild_all()
 
@@ -499,21 +562,42 @@ func reset_terrain() -> void:
 # --------------------------------------------------------------------------
 
 func _physics_process(_delta: float) -> void:
+	var tm := Time.get_ticks_usec()
+	_moisture_sweep(moisture_budget_ms)
 	var t0 := Time.get_ticks_usec()
+	stats_moisture_ms = lerpf(stats_moisture_ms, (t0 - tm) / 1000.0, 0.1)
 	var budget := int(settle_budget_ms * 1000.0)
 	var passes := 0
 	if _solver:
-		if _active.has_area():
-			passes = _settle_native(settle_iterations_per_frame)
+		# Each call has a fixed cost (copying the window to C# and back), so
+		# when a call takes longer than the budget, skip frames and do more
+		# passes per call instead: same settling speed, steady frame rate.
+		if _native_skip > 0:
+			_native_skip -= 1
+			_native_owed += 1
+		else:
+			if not _active.has_area():
+				_next_region()
+			if _active.has_area():
+				var want := settle_iterations_per_frame * (1 + mini(_native_owed, 3))
+				_native_owed = 0
+				passes = _settle_native(want)
+				var cost := (Time.get_ticks_usec() - t0) / 1000.0
+				_native_skip = mini(int(cost / maxf(settle_budget_ms, 0.1)), 3)
+				_next_region()
 	else:
 		# Up to settle_iterations_per_frame passes, but stop when the frame's
 		# time budget is used up: a big slump then takes a little longer
 		# instead of dragging the frame rate down.
+		# With several regions, each gets its turn on later frames.
+		if not _active.has_area():
+			_next_region()
 		while passes < settle_iterations_per_frame and _active.has_area():
 			_settle_step()
 			passes += 1
 			if Time.get_ticks_usec() - t0 > budget:
 				break
+		_next_region()
 	var t1 := Time.get_ticks_usec()
 	var chunks := _flush_dirty(mesh_budget_ms)
 	var t2 := Time.get_ticks_usec()
@@ -662,6 +746,29 @@ func _settle_native(max_passes: int) -> int:
 		c_w = r[3]
 		t_w = r[4]
 		g_w = r[5]
+		if r.size() > 9:
+			# Only the cells that actually changed: copying a whole big dirty
+			# rectangle back cell by cell costs more than the settling.
+			var changed: PackedInt32Array = r[9]
+			var wx := win.position.x
+			var wz := win.position.y
+			for wi in changed:
+				var i := (wz + wi / w) * n + wx + wi % w
+				height[i] = h_w[wi]
+				loose[i] = l_w[wi]
+				compaction[i] = c_w[wi]
+				_tan_cell[i] = t_w[wi]
+				grass[i] = g_w[wi]
+				var i4 := i * 4
+				var w4 := wi * 4
+				loose_mat[i4] = m_w[w4]
+				loose_mat[i4 + 1] = m_w[w4 + 1]
+				loose_mat[i4 + 2] = m_w[w4 + 2]
+				loose_mat[i4 + 3] = m_w[w4 + 3]
+			stats_cells_copied = changed.size()
+			_mark_dirty(dirty)
+			_active = r[6]
+			return r[8]
 		for z in range(dirty.position.y, dirty.end.y):
 			var wi := (z - win.position.y) * w + (dirty.position.x - win.position.x)
 			var i := z * n + dirty.position.x
@@ -683,6 +790,13 @@ func _settle_native(max_passes: int) -> int:
 ## Re-evaluates slopes everywhere the ground has been worked, after the
 ## repose angles change with moisture. Untouched natural ground is gentle
 ## enough to be stable at any moisture.
+##
+## Doing the whole worked area at once took far too long for one frame (rain
+## changes the moisture every couple of seconds), so this only starts a sweep
+## that [method _moisture_sweep] works through a few rows at a time. Only the
+## cells that are actually too steep for the new angles are handed to the
+## settling, not the whole worked area, and no meshes are rebuilt (the
+## terrain shader shows wetness).
 func _apply_moisture() -> void:
 	_applied_moisture = moisture
 	if _tan_loose.is_empty():
@@ -690,20 +804,98 @@ func _apply_moisture() -> void:
 	_update_repose()
 	if not _disturbed.has_area():
 		return
-	for z in range(_disturbed.position.y, _disturbed.end.y):
-		for x in range(_disturbed.position.x, _disturbed.end.x):
-			var i := _idx(x, z)
-			if loose[i] > 0.0:
-				_update_cell_tan(i)
-	_active = _disturbed if not _active.has_area() else _active.merge(_disturbed)
-	_mark_dirty(_disturbed)
+	if _moist_sweep.has_area():
+		_moist_again = true  # finish this sweep, then go round once more
+	else:
+		_moist_sweep = _disturbed
+		_moist_row = _moist_sweep.position.y
+
+
+## Works through the moisture sweep for up to [param budget_ms]: refreshes
+## each loose cell's slope limit, then checks the row above (now that both
+## of its rows are up to date) for slopes the new limits no longer allow.
+func _moisture_sweep(budget_ms: float) -> void:
+	if not _moist_sweep.has_area():
+		return
+	var t0 := Time.get_ticks_usec()
+	var r := _moist_sweep
+	var n := verts_per_side
+	while _moist_row <= r.end.y:
+		var z := _moist_row
+		if z < r.end.y:
+			var i := z * n + r.position.x
+			for x in r.size.x:
+				if loose[i] > 0.0:
+					_update_cell_tan(i)
+				i += 1
+		if z > r.position.y:
+			for seg: Rect2i in _unstable_in_row(z - 1, r.position.x, r.end.x):
+				_activate(_clip(seg.grow(1)))
+		_moist_row += 1
+		if budget_ms >= 0.0 and Time.get_ticks_usec() - t0 > budget_ms * 1000.0:
+			break
+	if _moist_row > r.end.y:
+		_moist_sweep = Rect2i()
+		if _moist_again:
+			_moist_again = false
+			_moist_sweep = _disturbed
+			_moist_row = _moist_sweep.position.y
+
+
+## Columns in row [param z] (between [param x0] and [param x1]) that are
+## steeper than their slope limits allow against any forward neighbour, as
+## one-row rects (runs closer than 16 cells are joined). Same tests as
+## [method _settle_step].
+func _unstable_in_row(z: int, x0: int, x1: int) -> Array[Rect2i]:
+	var out: Array[Rect2i] = []
+	var n := verts_per_side
+	var d_axis := cell_size
+	var d_diag := cell_size * sqrt(2.0)
+	var dx := PackedInt32Array([1, 0, 1, -1])
+	var step := PackedInt32Array([1, n, n + 1, n - 1])
+	var dists := PackedFloat32Array([d_axis, d_axis, d_diag, d_diag])
+	var t_min := _tan_floor()
+	var lo_x := cells + 1
+	var hi_x := -1
+	var last_row := z >= cells
+	for x in range(x0, x1):
+		var a := z * n + x
+		var ha := height[a]
+		for k in 4:
+			var bx := x + dx[k]
+			if bx < 0 or bx > cells or (last_row and k > 0):
+				continue
+			var b := a + step[k]
+			var diff := ha - height[b]
+			var dist := dists[k]
+			if absf(diff) <= t_min * dist + settle_epsilon:
+				continue
+			var hi := a if diff > 0.0 else b
+			var lo := b if diff > 0.0 else a
+			var drop := absf(diff)
+			var unstable := loose[hi] > 0.0 and drop > _tan_cell[hi] * dist + settle_epsilon
+			if not unstable:
+				var top := height[hi] - loose[hi]
+				var face := top - height[lo]
+				if face > _tan_solid_min * dist + settle_epsilon:
+					unstable = face > _tan_solid[material_at(hi, top - 0.01)] * dist + settle_epsilon
+			if unstable:
+				if hi_x >= 0 and mini(x, bx) > hi_x + 16:
+					out.append(Rect2i(lo_x, z, hi_x - lo_x + 1, 2))
+					lo_x = cells + 1
+					hi_x = -1
+				lo_x = mini(lo_x, mini(x, bx))
+				hi_x = maxi(hi_x, maxi(x, bx))
+	if hi_x >= 0:
+		out.append(Rect2i(lo_x, z, hi_x - lo_x + 1, 2))
+	return out
 
 
 func _touch(rect: Rect2i) -> void:
 	var r := _clip(rect.grow(1))
 	_disturbed = r if not _disturbed.has_area() else _disturbed.merge(r)
 	_mark_dirty(r)
-	_active = r if not _active.has_area() else _active.merge(r)
+	_activate(r)
 	terrain_changed.emit()
 
 
@@ -935,12 +1127,15 @@ func _flush_dirty(budget_ms: float = -1.0) -> int:
 	var done := 0
 	var cpc2 := cells / chunk_cells
 	for c: int in order:
+		var tc := Time.get_ticks_usec()
+		# Don't start a chunk that would run past the budget (always do one).
+		if budget_ms >= 0.0 and done > 0 and tc - t0 + _chunk_us > budget_ms * 1000.0:
+			break
 		_build_chunk(c % cpc2, c / cpc2)
 		_update_chunk_collision(c % cpc2, c / cpc2)
 		_pending.erase(c)
 		done += 1
-		if budget_ms >= 0.0 and Time.get_ticks_usec() - t0 > budget_ms * 1000.0:
-			break
+		_chunk_us = lerpf(_chunk_us, float(Time.get_ticks_usec() - tc), 0.3)
 	return done
 
 

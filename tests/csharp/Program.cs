@@ -102,17 +102,19 @@ static class Program
                 Array.Copy(s.Grass, src, win.Grass, dst, wr.W);
                 Array.Copy(sand, src, win.SandMask, dst, wr.W);
             }
+            var before = SettleCore.Snapshot(win);
             int got = SettleCore.Run(p, win, ref active, out GridRect dirty, Math.Min(10, passesWanted - done));
             done += Math.Max(got, 1);
-            for (int z = dirty.Z; z < dirty.EndZ && dirty.HasArea; z++)
+            // Copy back only the cells that changed, as the game does.
+            foreach (int k in SettleCore.Changed(win, dirty, before))
             {
-                int dst = z * n + dirty.X, src = (z - wr.Z) * wr.W + (dirty.X - wr.X);
-                Array.Copy(win.Height, src, s.Height, dst, dirty.W);
-                Array.Copy(win.Loose, src, s.Loose, dst, dirty.W);
-                Array.Copy(win.LooseMat, src * 4, s.LooseMat, dst * 4, dirty.W * 4);
-                Array.Copy(win.Compaction, src, s.Compaction, dst, dirty.W);
-                Array.Copy(win.TanCell, src, s.TanCell, dst, dirty.W);
-                Array.Copy(win.Grass, src, s.Grass, dst, dirty.W);
+                int i = (wr.Z + k / wr.W) * n + wr.X + k % wr.W;
+                s.Height[i] = win.Height[k];
+                s.Loose[i] = win.Loose[k];
+                Array.Copy(win.LooseMat, k * 4, s.LooseMat, i * 4, 4);
+                s.Compaction[i] = win.Compaction[k];
+                s.TanCell[i] = win.TanCell[k];
+                s.Grass[i] = win.Grass[k];
             }
         }
         return done;

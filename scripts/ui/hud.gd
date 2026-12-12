@@ -11,6 +11,9 @@ var _label: Label
 var _help: Label
 var _tool: DigTool
 var _terrain: DigTerrain
+var _last_physics_frames := 0
+var _mach_ms := 0.0
+var _clump_ms := 0.0
 var machine: Machine
 var _bar_bg: ColorRect
 var _bar: ColorRect
@@ -66,24 +69,35 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## F3 overlay: where the frame time goes.
 func _update_stats() -> void:
-	_stats.position.y = get_viewport().get_visible_rect().size.y - 130
+	_stats.position.y = get_viewport().get_visible_rect().size.y - 190
+	# Physics steps run this frame: more than one means the game is catching
+	# up, and every step costs the full physics time again.
+	var pf := Engine.get_physics_frames()
+	var steps := pf - _last_physics_frames
+	_last_physics_frames = pf
+	var p := get_tree().get_first_node_in_group("soil_particles")
+	_mach_ms = lerpf(_mach_ms, Machine.stats_us / 1000.0, 0.1)
+	Machine.stats_us = 0
+	if p:
+		_clump_ms = lerpf(_clump_ms, p.stats_us / 1000.0, 0.1)
+		p.stats_us = 0
 	var a: Rect2i = _terrain._active
-	_stats.text = """Frame %.1f ms (%d FPS)   physics %.1f ms   draw calls %d
-Settling (%s, %.2f cm cells): %.2f ms, %d passes, active %d x %d
-Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)
-Soil clumps in flight: %d""" % [
+	_stats.text = """Frame %.1f ms (%d FPS)   process %.1f ms   draw calls %d
+Physics %.1f ms per step, %d steps this frame
+Machines %.2f ms   soil clumps %.2f ms (%d in flight)   per frame
+Settling (%s, %.2f cm cells): %.2f ms, %d passes, now %d x %d, %d regions, %d cells
+Rain/drying re-check %.2f ms   C# cells copied back %d
+Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)""" % [
 		1000.0 / maxf(Engine.get_frames_per_second(), 1.0), Engine.get_frames_per_second(),
-		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, steps,
+		_mach_ms, _clump_ms, p._count if p else 0,
 		"C#" if _terrain.uses_native_solver() else "GDScript", _terrain.cell_size * 100.0,
 		_terrain.stats_settle_ms, _terrain.stats_passes, a.size.x, a.size.y,
-		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(), _terrain.stats_wait,
-		_particles_count()]
-
-
-func _particles_count() -> int:
-	var p := get_tree().get_first_node_in_group("soil_particles")
-	return p._count if p else 0
+		_terrain._regions.size() + (1 if a.has_area() else 0), _terrain.settling_cells(),
+		_terrain.stats_moisture_ms, _terrain.stats_cells_copied,
+		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(), _terrain.stats_wait]
 
 
 func _make_label(pos: Vector2, font_size: int) -> Label:

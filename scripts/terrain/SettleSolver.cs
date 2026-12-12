@@ -61,7 +61,11 @@ public partial class SettleSolver : RefCounted
 
     /// <summary>
     /// Runs up to maxPasses passes over active using arrays that cover window.
-    /// Returns [height, loose, looseMat, compaction, tanCell, grass, active, dirty, passes].
+    /// Returns [height, loose, looseMat, compaction, tanCell, grass, active, dirty, passes, changed],
+    /// where changed lists the window indices of the cells whose height or
+    /// loose depth moved, so the caller only has to copy those back (copying
+    /// every cell of a big dirty rectangle back in GDScript costs far more
+    /// than the settling itself).
     /// </summary>
     public Godot.Collections.Array Run(Rect2I window, Rect2I active, int maxPasses,
         float[] height, float[] loose, float[] looseMat, float[] compaction, float[] tanCell, byte[] grass,
@@ -74,13 +78,16 @@ public partial class SettleSolver : RefCounted
             TanCell = tanCell, Grass = grass, Orig = orig, SandMask = sandMask,
         };
         var act = new GridRect(active.Position.X, active.Position.Y, active.Size.X, active.Size.Y);
+        var before = SettleCore.Snapshot(win);
         int passes = SettleCore.Run(_p, win, ref act, out GridRect dirty, maxPasses);
+        int[] changed = SettleCore.Changed(win, dirty, before);
         return new Godot.Collections.Array
         {
             height, loose, looseMat, compaction, tanCell, grass,
             new Rect2I(act.X, act.Z, act.W, act.H),
             new Rect2I(dirty.X, dirty.Z, dirty.W, dirty.H),
             passes,
+            changed,
         };
     }
 }

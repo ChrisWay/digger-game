@@ -168,6 +168,23 @@ chunks it touched, and the chunk that has waited longest is rebuilt first
 (nearest the camera breaks ties), so no edit waits more than a frame or two. Distant chunks don't cast shadows, and each machine's static parts are merged into one mesh per material when it is built, so a machine costs a few draw calls instead of dozens. Press `F3` for a
 timing overlay.
 
+Settling work is kept as separate regions (a pit here, a spoil heap over
+there) rather than one rectangle spanning everything between them, and the
+regions take turns. On .NET the C# solver hands back only the cells that
+changed, and when one call costs more than its budget the next frames skip it
+and the call after does more passes. When rain or drying changes the
+moisture, the worked area is re-checked a few rows per frame
+(`moisture_budget_ms`). Only the slopes that the new angles no longer allow
+start settling. `max_physics_steps_per_frame` is 3, so a slow frame can't
+snowball into running physics 8 times the next frame.
+
+The F3 overlay shows:
+- frame, process and physics time, and how many physics steps ran that frame;
+- machine and soil clump time;
+- settling time, passes, regions and cells;
+- rain re-check time and the cells the C# solver copied back;
+- mesh rebuilds.
+
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
 
 ## How the machines work

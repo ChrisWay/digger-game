@@ -69,10 +69,16 @@ class MockSolver:
 				break
 			scratch._settle_step()
 			passes += 1
+		var changed := PackedInt32Array()
 		for z in win.size.y:
 			for x in w:
 				var i := (win.position.y + z) * n + win.position.x + x
 				var k := z * w + x
+				if h[k] != scratch.height[i] or l[k] != scratch.loose[i] or t[k] != scratch._tan_cell[i] \
+						or c[k] != scratch.compaction[i] or g[k] != scratch.grass[i] \
+						or m[k * 4] != scratch.loose_mat[i * 4] or m[k * 4 + 1] != scratch.loose_mat[i * 4 + 1] \
+						or m[k * 4 + 2] != scratch.loose_mat[i * 4 + 2] or m[k * 4 + 3] != scratch.loose_mat[i * 4 + 3]:
+					changed.append(k)
 				h[k] = scratch.height[i]
 				l[k] = scratch.loose[i]
 				c[k] = scratch.compaction[i]
@@ -80,7 +86,8 @@ class MockSolver:
 				g[k] = scratch.grass[i]
 				for q in 4:
 					m[k * 4 + q] = scratch.loose_mat[i * 4 + q]
-		return [h, l, m, c, t, g, scratch._active, win, passes]
+		# Like SettleSolver.cs: the window indices of the cells that changed.
+		return [h, l, m, c, t, g, scratch._active, win, passes, changed]
 
 
 var _ran := false
