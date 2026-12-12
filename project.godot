@@ -15,6 +15,10 @@ config/description="Drive diggers and reshape realistic, deformable ground."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "Forward Plus")
 
+[autoload]
+
+Controls="*res://scripts/input/controls.gd"
+
 [display]
 
 window/size/viewport_width=1600

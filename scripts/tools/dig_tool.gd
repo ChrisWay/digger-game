@@ -3,7 +3,7 @@ extends Node
 ## Debug "bucket" for testing the terrain before there is a digger.
 ##
 ## Hold left mouse to dig into the bucket, hold right mouse to dump it.
-## [ and ] change the brush size, R resets the terrain.
+## [ and ] change the brush size. Only active while [member enabled].
 ## Volume is conserved: you can only dump what you've dug.
 
 signal bucket_changed(fill: float, capacity: float)
@@ -21,6 +21,11 @@ signal bucket_changed(fill: float, capacity: float)
 @export var max_radius: float = 4.0
 ## Debug option: infinite material so you can test piles quickly.
 @export var infinite_bucket: bool = false
+@export var enabled: bool = false:
+	set(v):
+		enabled = v
+		if _cursor:
+			_cursor.visible = false
 
 var bucket_fill: float = 0.0
 var cursor_valid: bool = false
@@ -48,22 +53,27 @@ func _ready() -> void:
 	bucket_changed.emit.call_deferred(bucket_fill, bucket_capacity)
 
 
+func empty_bucket() -> void:
+	bucket_fill = 0.0
+	bucket_changed.emit(bucket_fill, bucket_capacity)
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if not enabled:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_BRACKETLEFT:
 				brush_radius = maxf(min_radius, brush_radius / 1.2)
 			KEY_BRACKETRIGHT:
 				brush_radius = minf(max_radius, brush_radius * 1.2)
-			KEY_R:
-				_terrain.reset_terrain()
-				bucket_fill = 0.0
-				bucket_changed.emit(bucket_fill, bucket_capacity)
 			KEY_I:
 				infinite_bucket = not infinite_bucket
 
 
 func _physics_process(delta: float) -> void:
+	if not enabled:
+		return
 	_update_cursor()
 	if not cursor_valid:
 		return
