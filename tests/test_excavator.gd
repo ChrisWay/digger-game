@@ -46,7 +46,7 @@ func check(cond: bool, msg: String) -> void:
 func _physics_process(_dt: float) -> bool:
 	f += 1
 	if f == 2:
-		d = main.get_node("MiniDigger")
+		d = main.get_node("Machines/MiniDigger")
 		t = main.get_node("Terrain")
 		p = main.get_node("SoilParticles")
 		d.controls_enabled = false

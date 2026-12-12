@@ -3,7 +3,6 @@ extends CanvasLayer
 
 @export var dig_tool_path: NodePath
 @export var terrain_path: NodePath
-@export var digger_path: NodePath
 
 var mode := 0
 var show_help := true
@@ -12,19 +11,13 @@ var _label: Label
 var _help: Label
 var _tool: DigTool
 var _terrain: DigTerrain
-var _digger: Excavator
+var machine: Machine
 var _bar_bg: ColorRect
 var _bar: ColorRect
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
-const HELP_MACHINE := """Drive       W / S   forward / back      A / D  turn
-Slew        ← / →                       Stick  ↑ out / ↓ in
-Boom        I up / K down               Bucket J curl (dig) / L dump
-Blade       T up / G down
-Camera      C cycle   MMB drag look   Wheel zoom
-F5 reset    H hide help
-Gamepad: left stick slew + stick, right stick boom + bucket (ISO),
-         D-pad drive, LB / RB blade, Back camera"""
+const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
+Tab         switch machine   F5 reset site   H hide help"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
 C cycle camera   F5 reset   H hide help"""
@@ -33,7 +26,6 @@ C cycle camera   F5 reset   H hide help"""
 func _ready() -> void:
 	_tool = get_node(dig_tool_path) as DigTool
 	_terrain = get_node(terrain_path) as DigTerrain
-	_digger = get_node(digger_path) as Excavator
 	_label = _make_label(Vector2(14, 10), 18)
 	_help = _make_label(Vector2(14, 70), 14)
 	_bar_bg = ColorRect.new()
@@ -70,19 +62,25 @@ func _process(_delta: float) -> void:
 		what = "Brush %.1f m  bucket %s" % [_tool.brush_radius,
 				("infinite " + Soil.NAMES[_tool.infinite_material]) if _tool.infinite_bucket
 				else "%.2f / %.2f m³ %s" % [fill, cap, _mix_text(_tool.bucket_mix)]]
-	else:
-		fill = _digger.fill
-		cap = _digger.bucket_capacity
-		what = "Bucket %.0f / %.0f litres %s" % [fill * 1000.0, cap * 1000.0, _mix_text(_digger.load_mix)]
+	elif machine:
+		var b := machine.primary_bucket()
+		if b:
+			fill = b.fill
+			cap = b.capacity
+			what = "Bucket %s / %s  %.2f t %s" % [_litres(fill), _litres(cap), b.mass_t(), _mix_text(b.load_mix)]
+		what = "%s  ·  %s  %s" % [machine.display_name, what, machine.status_text()]
 	_label.text = "%s   ·   %s   %s   FPS %d" % [MODE_NAMES[mode], what,
 			"· settling" if _terrain.is_settling() else "", Engine.get_frames_per_second()]
 	_bar.size.x = 216.0 * clampf(fill / cap, 0.0, 1.0)
 	if free and not _tool.infinite_bucket:
 		_bar.color = Soil.mix_color(_tool.bucket_mix)
-	elif not free:
-		_bar.color = Soil.mix_color(_digger.load_mix)
+	elif not free and machine and machine.primary_bucket():
+		_bar.color = Soil.mix_color(machine.primary_bucket().load_mix)
 	_help.visible = show_help
-	_help.text = HELP_FREE if free else HELP_MACHINE
+	if free:
+		_help.text = HELP_FREE
+	elif machine:
+		_help.text = machine.help_text() + "\n" + HELP_COMMON
 
 
 ## "70% clay, 30% topsoil" style summary of a load.
@@ -96,3 +94,7 @@ func _mix_text(mix: Array[float]) -> String:
 		if pct >= 5:
 			parts.append("%d%% %s" % [pct, Soil.NAMES[m].to_lower()])
 	return "(" + ", ".join(parts) + ")"
+
+
+func _litres(v: float) -> String:
+	return "%.0f L" % (v * 1000.0) if v < 0.995 else "%.2f m³" % v

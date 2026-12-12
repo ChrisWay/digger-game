@@ -26,6 +26,8 @@ const BINDINGS := {
 	"blade_up": [[KEY_T], [JOY_BUTTON_RIGHT_SHOULDER], []],
 	"blade_down": [[KEY_G], [JOY_BUTTON_LEFT_SHOULDER], []],
 	"camera_cycle": [[KEY_C], [JOY_BUTTON_BACK], []],
+	"switch_machine": [[KEY_TAB], [JOY_BUTTON_Y], []],
+	"swap_seat": [[KEY_V], [JOY_BUTTON_X], []],
 	"reset_terrain": [[KEY_F5], [], []],
 	"toggle_help": [[KEY_H], [], []],
 }
