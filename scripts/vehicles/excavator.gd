@@ -227,9 +227,21 @@ func _physics_process(delta: float) -> void:
 			f_drive = bs.freedom(_bucket, _terrain, fwd * signf(drive))
 		var f_turn := _joint_freedom(bs, _bucket, global_position, Vector3.UP,
 				turn * (1.0 if drive >= 0.0 else -1.0))
+		# The dozer blade resists the same way when it is below the ground.
+		var turn_sign := signf(turn) * (1.0 if drive >= 0.0 else -1.0)
+		var f_blade := 1.0
+		if _blade:
+			if absf(drive) > 0.01:
+				f_drive = minf(f_drive, _blade_freedom(fwd * signf(drive), 0.0))
+			if absf(turn) > 0.01:
+				f_turn = minf(f_turn, _blade_freedom(Vector3.ZERO, turn_sign))
+			if i_blade < -0.01:
+				f_blade = _blade_freedom(Vector3.DOWN, 0.0)
 		drive *= f_drive
 		turn *= f_turn
-		bs.resistance = minf(minf(minf(f_slew, f_boom), minf(f_stick, f_bucket)), minf(f_drive, f_turn))
+		i_blade *= f_blade
+		bs.resistance = minf(minf(minf(f_slew, f_boom), minf(f_stick, f_bucket)),
+				minf(minf(f_drive, f_turn), f_blade))
 		slew += i_slew * slew_speed_deg * delta * f_slew
 		boom = _joint(boom, i_boom, boom_speed_deg * delta * f_boom, boom_min, boom_max)
 		stick = _joint(stick, i_stick, stick_speed_deg * delta * f_stick, stick_min, stick_max)
@@ -282,6 +294,37 @@ func _apply_joints() -> void:
 	_load_mesh.scale = Vector3(1.0, maxf(f, 0.05), 1.0)
 	if _load_mesh.visible:
 		(_load_mesh.material_override as StandardMaterial3D).albedo_color = Soil.mix_color(bucket_soil.load_mix)
+
+
+## How freely the dozer blade can move (0..1) when the machine drives along
+## [param dir] (world), or turns on the spot ([param turn_sign] +1 left /
+## -1 right, with [param dir] zero). Like [method BucketSoil.freedom]: the
+## deeper the edge is below the ground just ahead of it and the stronger that
+## ground (native clay, rolled fill, a heap of loose spoil...), the harder it
+## pushes back. A blade face-on to its motion takes the full load; sliding
+## along its length it takes less; pressed straight down it cuts edge first.
+## Raising it is always free. GUESSES, tune by feel.
+func _blade_freedom(dir: Vector3, turn_sign: float) -> float:
+	var face := -_blade.global_basis.z.normalized()
+	var worst := 0.0
+	for k in 5:
+		var x := (float(k) / 4.0 - 0.5) * blade_width
+		var p := _blade.global_transform * Vector3(x, 0.0, -0.05)
+		var v := dir
+		if turn_sign != 0.0:
+			var r := p - global_position
+			v = Vector3.UP.cross(Vector3(r.x, 0.0, r.z)) * turn_sign
+		if v.length_squared() < 1e-8:
+			continue
+		v = v.normalized()
+		var ahead := p + Vector3(v.x, 0.0, v.z).normalized() * 0.12 if absf(v.y) < 0.9 else p
+		var depth := _terrain.get_height_at(ahead) - p.y
+		if depth < 0.01:
+			continue
+		var strength: float = _terrain.dig_strength_at(Vector3(ahead.x, p.y + 0.01, ahead.z))
+		var facing := 0.5 if v.y < -0.9 else absf(v.dot(face)) + 0.4 * (1.0 - absf(v.dot(face)))
+		worst = maxf(worst, strength * facing * depth / 0.06)
+	return 1.0 / (1.0 + 1.5 * worst * worst)
 
 
 ## Dozer blade: anything above the blade's cutting edge is pushed ahead of it.
