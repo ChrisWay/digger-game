@@ -1,0 +1,68 @@
+class_name Soil
+extends RefCounted
+## Soil material table. Each material has its own angle of repose when loose,
+## the steepest face it holds when undisturbed, a colour and a bulk density.
+##
+## All numbers are GUESSES from typical geotechnical ranges and need tuning
+## by feel:
+##   - loose repose: dry sand ~30-34 deg, loose earth ~32-37, gravel ~35-40,
+##     lumpy clay spoil up to ~40-45.
+##   - undisturbed faces: clay stands near vertical for a while, sand barely
+##     steeper than its repose angle.
+
+enum { TOPSOIL, CLAY, SAND, GRAVEL }
+const COUNT := 4
+
+const NAMES: Array[String] = ["Topsoil", "Clay", "Sand", "Gravel"]
+const LOOSE_REPOSE_DEG: Array[float] = [35.0, 42.0, 31.0, 38.0]
+const SOLID_REPOSE_DEG: Array[float] = [65.0, 78.0, 42.0, 55.0]
+## Bulk density, tonnes per m^3 (loose). For machine loads later.
+const DENSITY: Array[float] = [1.3, 1.7, 1.6, 1.8]
+const COLOR_LOOSE: Array[Color] = [
+	Color(0.36, 0.26, 0.17),
+	Color(0.62, 0.36, 0.2),
+	Color(0.83, 0.71, 0.48),
+	Color(0.5, 0.49, 0.46),
+]
+const COLOR_SOLID: Array[Color] = [
+	Color(0.27, 0.19, 0.12),
+	Color(0.55, 0.31, 0.17),
+	Color(0.76, 0.64, 0.42),
+	Color(0.43, 0.42, 0.4),
+]
+
+
+## A mix that is all one material, as fractions summing to 1.
+static func pure(material: int) -> Array[float]:
+	var m: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	m[material] = 1.0
+	return m
+
+
+static func empty() -> Array[float]:
+	return [0.0, 0.0, 0.0, 0.0]
+
+
+static func total(amounts: Array[float]) -> float:
+	return amounts[0] + amounts[1] + amounts[2] + amounts[3]
+
+
+## Index of the material with the largest share.
+static func dominant(amounts: Array[float]) -> int:
+	var best := 0
+	for k in range(1, COUNT):
+		if amounts[k] > amounts[best]:
+			best = k
+	return best
+
+
+static func mix_color(amounts: Array[float], loose := true) -> Color:
+	var t := total(amounts)
+	if t <= 0.0:
+		return COLOR_LOOSE[TOPSOIL]
+	var table := COLOR_LOOSE if loose else COLOR_SOLID
+	var c := Color(0, 0, 0)
+	for k in COUNT:
+		c += table[k] * (amounts[k] / t)
+	c.a = 1.0
+	return c

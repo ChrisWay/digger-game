@@ -14,8 +14,10 @@ func _process(_delta: float) -> bool:
 		return true
 	_ran = true
 	_test_volume_conserved()
-	_test_pile_settles_to_repose()
-	_test_trench_wall_holds()
+	_test_materials_tracked()
+	_test_sand_vs_clay_piles()
+	_test_clay_trench_wall_holds()
+	_test_sand_trench_caves_in()
 	_test_undercut_wall_collapses()
 	if _failures == 0:
 		print("ALL TESTS PASSED")
@@ -23,15 +25,24 @@ func _process(_delta: float) -> bool:
 	return false
 
 
-func _make_terrain() -> Node3D:
+## Flat 8 m test plot. [param native] fills the ground below the surface
+## with one material (no topsoil) so tests control what is being dug.
+func _make_terrain(native: int = Soil.CLAY) -> Node3D:
 	var t: Node3D = DigTerrainScript.new()
 	t.cells = 64
 	t.chunk_cells = 16
 	root.add_child(t)
-	# Flatten so slopes come only from what the test does.
+	t.topsoil_depth = 0.0
+	t.sand_top = 0.0
+	t.sand_bottom = 100.0
+	t.gravel_depth = 100.0
 	for i in t.height.size():
 		t.height[i] = 0.0
+		t.orig[i] = 0.0
 		t.loose[i] = 0.0
+		t.sand_mask[i] = 1 if native == Soil.SAND else 0
+		t._update_cell_tan(i)
+	t.loose_mat.fill(0.0)
 	return t
 
 
@@ -57,6 +68,14 @@ func _max_slope_deg(t: Node3D, only_loose: bool) -> float:
 	return worst
 
 
+func _box_trench(t: Node3D, depth: float) -> void:
+	var n: int = t.verts_per_side
+	for z in range(28, 36):
+		for x in range(28, 36):
+			t.height[z * n + x] = -depth
+	t._touch(Rect2i(28, 28, 8, 8))
+
+
 func _test_volume_conserved() -> void:
 	print("volume conservation")
 	var t := _make_terrain()
@@ -70,47 +89,79 @@ func _test_volume_conserved() -> void:
 	t.free()
 
 
-func _test_pile_settles_to_repose() -> void:
-	print("pile settles to angle of repose")
-	var t := _make_terrain()
-	t.deposit(Vector3.ZERO, 0.3, 3.0)  # tall spike of loose material
-	var iters: int = t.settle_fully()
-	var s := _max_slope_deg(t, true)
-	_check(not t.is_settling(), "came to rest after %d passes" % iters)
-	_check(s <= t.loose_repose_deg + 1.0, "max loose slope %.1f deg <= %.1f" % [s, t.loose_repose_deg])
-	_check(s >= t.loose_repose_deg - 6.0, "pile is still a cone (%.1f deg), not flattened" % s)
+func _test_materials_tracked() -> void:
+	print("material bookkeeping")
+	var t := _make_terrain(Soil.SAND)
+	var mix: Array[float] = Soil.empty()
+	var dug: float = t.dig(Vector3.ZERO, 1.0, 0.5, INF, mix)
+	_check(absf(mix[Soil.SAND] - dug) < 1e-4, "digging native sand yields sand (%.3f of %.3f m3)" % [mix[Soil.SAND], dug])
+	t.free()
+	t = _make_terrain(Soil.CLAY)
+	t.deposit(Vector3(1, 0, 1), 0.4, 0.3, Soil.pure(Soil.SAND))
+	t.deposit(Vector3(-1, 0, -1), 0.4, 0.2, Soil.pure(Soil.GRAVEL))
+	t.settle_fully()
+	var lv: Array[float] = t.loose_volumes()
+	_check(absf(lv[Soil.SAND] - 0.3) < 1e-4 and absf(lv[Soil.GRAVEL] - 0.2) < 1e-4,
+			"loose sand %.4f and gravel %.4f m3 kept after settling" % [lv[Soil.SAND], lv[Soil.GRAVEL]])
+	_check(lv[Soil.CLAY] + lv[Soil.TOPSOIL] < 1e-6, "piles didn't dig into the ground under them")
 	t.free()
 
 
-func _test_trench_wall_holds() -> void:
-	print("compacted trench walls stay steep")
+func _test_sand_vs_clay_piles() -> void:
+	print("loose piles settle to their own angle of repose")
 	var t := _make_terrain()
-	# Dig a 1 m deep box straight down without using the brush falloff.
-	var n: int = t.verts_per_side
-	for z in range(28, 36):
-		for x in range(28, 36):
-			t.height[z * n + x] = -1.0
-	t._touch(Rect2i(28, 28, 8, 8))
+	t.deposit(Vector3.ZERO, 0.3, 1.5, Soil.pure(Soil.SAND))
+	t.settle_fully()
+	var sand := _max_slope_deg(t, true)
+	t.free()
+	t = _make_terrain()
+	t.deposit(Vector3.ZERO, 0.3, 1.5, Soil.pure(Soil.CLAY))
+	var iters: int = t.settle_fully()
+	var clay := _max_slope_deg(t, true)
+	_check(not t.is_settling(), "came to rest after %d passes" % iters)
+	_check(sand <= Soil.LOOSE_REPOSE_DEG[Soil.SAND] + 1.0, "sand pile %.1f deg (repose %.0f)" % [sand, Soil.LOOSE_REPOSE_DEG[Soil.SAND]])
+	_check(clay <= Soil.LOOSE_REPOSE_DEG[Soil.CLAY] + 1.0, "clay pile %.1f deg (repose %.0f)" % [clay, Soil.LOOSE_REPOSE_DEG[Soil.CLAY]])
+	_check(clay > sand + 5.0, "clay stands steeper than sand")
+	t.free()
+
+
+func _test_clay_trench_wall_holds() -> void:
+	print("clay trench walls stay steep")
+	var t := _make_terrain(Soil.CLAY)
+	_box_trench(t, 1.0)
 	t.settle_fully()
 	var wall := _max_slope_deg(t, false)
-	_check(wall > t.loose_repose_deg + 5.0, "wall still %.1f deg (steeper than loose repose)" % wall)
-	_check(wall <= t.solid_repose_deg + 1.0, "but no steeper than solid limit %.1f" % t.solid_repose_deg)
+	_check(wall > 70.0, "wall still %.1f deg" % wall)
+	_check(wall <= Soil.SOLID_REPOSE_DEG[Soil.CLAY] + 1.0, "but no steeper than clay's limit")
+	t.free()
+
+
+func _test_sand_trench_caves_in() -> void:
+	print("sand trench walls cave in")
+	var t := _make_terrain(Soil.SAND)
+	_box_trench(t, 1.0)
+	t.settle_fully()
+	var wall := _max_slope_deg(t, false)
+	var lv: Array[float] = t.loose_volumes()
+	_check(wall <= Soil.SOLID_REPOSE_DEG[Soil.SAND] + 1.0, "wall relaxed to %.1f deg" % wall)
+	_check(lv[Soil.SAND] > 0.01, "%.3f m3 of sand slid into the trench" % lv[Soil.SAND])
 	t.free()
 
 
 func _test_undercut_wall_collapses() -> void:
-	print("over-steep compacted wall collapses")
+	print("over-steep native wall collapses")
 	var t := _make_terrain()
 	var n: int = t.verts_per_side
-	# A 2 m tall vertical step of compacted ground.
+	# A 2 m tall vertical step of native clay.
 	for z in n:
 		for x in range(0, 32):
 			t.height[z * n + x] = 2.0
+			t.orig[z * n + x] = 2.0
 	var v0: float = t.total_volume()
 	t._touch(Rect2i(0, 0, n, n))
 	t.settle_fully()
 	var s := _max_slope_deg(t, false)
 	var v1: float = t.total_volume()
-	_check(s <= t.solid_repose_deg + 1.0, "step relaxed to %.1f deg" % s)
+	_check(s <= Soil.SOLID_REPOSE_DEG[Soil.CLAY] + 1.0, "step relaxed to %.1f deg" % s)
 	_check(absf(v1 - v0) < 1e-3, "volume conserved during collapse")
 	t.free()

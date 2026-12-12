@@ -21,7 +21,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("reset_terrain"):
 		terrain.reset_terrain()
 		tool.empty_bucket()
-		digger.fill = 0.0
+		digger.empty_bucket()
 		digger.teleport(_start_xform.origin, _start_xform.basis.get_euler().y)
 	elif event.is_action_pressed("toggle_help"):
 		hud.show_help = not hud.show_help

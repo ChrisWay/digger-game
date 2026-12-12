@@ -42,7 +42,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 
 In **free camera** mode the machine is parked and a debug terrain brush is
 active: left mouse digs, right mouse dumps, `[` `]` resize, `I` toggles an
-infinite bucket, `WASD` / `Q` `E` move the camera.
+infinite bucket, `1`-`4` pick its material (topsoil, clay, sand, gravel), `WASD` / `Q` `E` move the camera.
 
 ### Digging tips
 
@@ -54,17 +54,24 @@ undisturbed ground slows the hydraulics down. Loose spoil digs easily.
 ## How the ground works
 
 `scripts/terrain/dig_terrain.gd` (`DigTerrain`) is a heightfield: a grid of
-columns, 12.5 cm apart (a 48 m square site). Each column stores its surface height and how
-much of that is **loose** material sitting on **compacted** native ground.
+columns, 12.5 cm apart (a 48 m square site). Each column stores its surface
+height and how much of that is **loose** material, broken down by material,
+sitting on **undisturbed** native ground.
 
-- **Loose material** (anything you dump, or that breaks off a wall) slides
-  downhill until no slope is steeper than its angle of repose
-  (`loose_repose_deg`, default 34°).
-- **Compacted ground** can stand much steeper (`solid_repose_deg`, default 70°),
-  so freshly dug trench walls hold their shape. Anything steeper collapses into
-  loose material, which then slumps.
-- **Volume is conserved.** The bucket can only dump what it dug, and settling
-  only moves material around.
+- **Materials** (`scripts/terrain/soil.gd`): topsoil, clay, sand and gravel.
+  Each has its own loose angle of repose, the steepest face it holds when
+  undisturbed, a colour and a density. Sand spreads wide and low (31°) and
+  sand trench walls cave in. Clay spoil stands at 42° and a clay trench wall
+  holds almost vertical. All of these numbers are guesses to tune by feel.
+- **Strata**: native ground is topsoil (35 cm) over clay, with pockets of sand
+  between 0.35 and 1.8 m deep and gravel below 2.2 m. What comes out in the
+  bucket depends on where and how deep you dig. The HUD shows the bucket's mix.
+- **Loose material** slides downhill until no slope is steeper than the angle
+  of repose of what it's made of. Mixed piles use a blend.
+- **Native ground** stands steeper. An over-steep face collapses into loose
+  material of whatever it was made of, which then slumps.
+- **Volume is conserved per material.** The bucket can only dump what it dug,
+  and settling only moves material around.
 
 Settling is a relaxation pass over neighbouring columns (including diagonals)
 that only runs over the area that is still moving, so it costs nothing once the

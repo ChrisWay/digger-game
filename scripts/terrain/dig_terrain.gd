@@ -1,17 +1,21 @@
 class_name DigTerrain
 extends Node3D
-## Deformable heightfield terrain.
+## Deformable heightfield terrain with several soil materials.
 ##
 ## The ground is a regular grid of columns. Each column stores its total
-## surface height and how much of that is *loose* material (spoil, piles)
-## sitting on top of *compacted* native ground.
+## surface height and how much of that is *loose* material (spoil, piles),
+## broken down by material, sitting on top of *undisturbed* native ground.
 ##
-## - Loose material slumps until no slope exceeds [member loose_repose_deg]
-##   (the angle of repose, ~30-38 deg for dry soil / sand).
-## - Compacted ground can stand much steeper ([member solid_repose_deg]), so a
-##   freshly dug trench wall holds, but an over-steep wall collapses into
-##   loose material which then slumps.
-## - All operations conserve volume: what the bucket removes it can put back.
+## - Native ground is layered: topsoil over clay, with pockets of sand and
+##   gravel deeper down (see [method material_at]). What you dig out depends
+##   on how deep you go.
+## - Loose material slumps until no slope exceeds its angle of repose, which
+##   depends on what it's made of (see [Soil]). Sand spreads wide and flat,
+##   clay spoil stands steeper.
+## - Undisturbed ground can stand much steeper (again per material), so a
+##   trench in clay holds a near-vertical wall while one in sand caves in.
+##   Over-steep faces collapse into loose material, which then slumps.
+## - All operations conserve volume per material.
 ##
 ## Rendering is split into chunks so only the touched part of the mesh is
 ## rebuilt; collision is a single HeightMapShape3D fed from the same array.
@@ -24,13 +28,15 @@ signal terrain_changed
 @export var cell_size: float = 0.125
 ## Cells per render chunk (must divide [member cells]).
 @export var chunk_cells: int = 32
-## Angle of repose for loose material, degrees. GUESS: 34 is typical for dry
-## loose earth; dry sand ~32-34, damp soil can go higher.
-@export_range(5.0, 60.0) var loose_repose_deg: float = 34.0
-## Steepest slope compacted ground holds before it collapses, degrees.
-## GUESS: undisturbed clay-ish soil holds near-vertical for a while; 70 keeps
-## trenches looking dug while still letting badly undercut walls fail.
-@export_range(30.0, 89.0) var solid_repose_deg: float = 70.0
+## Scales every material's loose angle of repose (1 = values in [Soil]).
+@export_range(0.5, 1.5) var repose_scale: float = 1.0
+## Topsoil thickness, metres.
+@export var topsoil_depth: float = 0.35
+## Depth below the original surface where gravel starts, metres.
+@export var gravel_depth: float = 2.2
+## Sand pockets: depth range below the surface, metres.
+@export var sand_top: float = 0.35
+@export var sand_bottom: float = 1.8
 ## Hard floor that cannot be dug through (metres, world Y).
 @export var floor_height: float = -4.0
 ## Settling passes run per physics frame while material is still moving.
@@ -44,10 +50,15 @@ signal terrain_changed
 var verts_per_side: int
 var height := PackedFloat32Array() ## total surface height per vertex
 var loose := PackedFloat32Array()  ## loose material thickness per vertex
+var loose_mat := PackedFloat32Array() ## loose thickness per material, [i * 4 + m]
 var grass := PackedByteArray()     ## 1 = untouched topsoil (drawn green)
+var orig := PackedFloat32Array()   ## original surface height (for strata)
+var sand_mask := PackedByteArray() ## 1 = this column has a sand pocket
 
-var _tan_loose: float
-var _tan_solid: float
+var _tan_cell := PackedFloat32Array() ## loose repose tan per vertex (from its mix)
+var _tan_loose: Array[float] = []
+var _tan_solid: Array[float] = []
+var _tan_solid_min := 0.0
 var _active := Rect2i()        ## region still settling (empty = at rest)
 var _dirty := Rect2i()         ## region whose mesh/collision needs rebuilding
 var _chunks: Array[MeshInstance3D] = []
@@ -66,8 +77,40 @@ func _ready() -> void:
 
 
 func _update_repose() -> void:
-	_tan_loose = tan(deg_to_rad(loose_repose_deg))
-	_tan_solid = tan(deg_to_rad(solid_repose_deg))
+	_tan_loose.resize(Soil.COUNT)
+	_tan_solid.resize(Soil.COUNT)
+	_tan_solid_min = INF
+	for m in Soil.COUNT:
+		_tan_loose[m] = tan(deg_to_rad(Soil.LOOSE_REPOSE_DEG[m] * repose_scale))
+		_tan_solid[m] = tan(deg_to_rad(Soil.SOLID_REPOSE_DEG[m]))
+		_tan_solid_min = minf(_tan_solid_min, _tan_solid[m])
+
+
+## Native (undisturbed) material at height [param y] (terrain-local) in
+## column [param i].
+func material_at(i: int, y: float) -> int:
+	var depth := orig[i] - y
+	if depth < topsoil_depth:
+		return Soil.TOPSOIL
+	if depth > gravel_depth:
+		return Soil.GRAVEL
+	if sand_mask[i] == 1 and depth > sand_top and depth < sand_bottom:
+		return Soil.SAND
+	return Soil.CLAY
+
+
+## Native material exposed at the surface of column at [param world_pos]
+## (ignores loose material on top).
+func surface_material_at(world_pos: Vector3) -> int:
+	var g := _world_to_grid(world_pos)
+	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
+	if loose[i] > 0.03:
+		var best := 0
+		for m in range(1, Soil.COUNT):
+			if loose_mat[i * 4 + m] > loose_mat[i * 4 + best]:
+				best = m
+		return best
+	return material_at(i, height[i] - loose[i] - 0.01)
 
 
 # --------------------------------------------------------------------------
@@ -104,13 +147,15 @@ func get_height_at(world_pos: Vector3) -> float:
 
 ## Removes up to [param depth] metres of material in a soft circle of
 ## [param radius] around [param world_pos], never more than [param max_volume]
-## m^3. Loose material comes away first. Returns the volume removed.
-func dig(world_pos: Vector3, radius: float, depth: float, max_volume: float = INF) -> float:
+## m^3. Loose material comes away first. Returns the volume removed; if
+## [param out_mix] is a 4-element array, the volume of each material removed
+## is added to it.
+func dig(world_pos: Vector3, radius: float, depth: float, max_volume: float = INF,
+		out_mix: Array[float] = []) -> float:
 	var g := _world_to_grid(world_pos)
 	var r_cells := radius / cell_size
 	var rect := _circle_rect(g, r_cells)
 	var cell_area := cell_size * cell_size
-	# First pass: how much would we take at full strength?
 	var want := 0.0
 	var takes := {}
 	for z in range(rect.position.y, rect.end.y):
@@ -128,11 +173,7 @@ func dig(world_pos: Vector3, radius: float, depth: float, max_volume: float = IN
 	var k_scale := minf(1.0, max_volume / want)
 	var removed := 0.0
 	for i in takes:
-		var t: float = takes[i] * k_scale
-		height[i] -= t
-		loose[i] = maxf(0.0, loose[i] - t)
-		grass[i] = 0
-		removed += t * cell_area
+		removed += _remove(i, takes[i] * k_scale, out_mix).x
 	_touch(rect)
 	return removed
 
@@ -143,7 +184,8 @@ func dig(world_pos: Vector3, radius: float, depth: float, max_volume: float = IN
 ## edge goes, material below stays. Never removes more than
 ## [param max_volume] m^3. Returns the volume removed and how much of it was
 ## compacted ground (useful for digging resistance) as Vector2(total, solid).
-func carve(world_pos: Vector3, radius: float, target_y: float, max_volume: float = INF) -> Vector2:
+func carve(world_pos: Vector3, radius: float, target_y: float, max_volume: float = INF,
+		out_mix: Array[float] = []) -> Vector2:
 	var g := _world_to_grid(world_pos)
 	var r_cells := maxf(radius / cell_size, 0.75)
 	var rect := _circle_rect(g, r_cells)
@@ -165,25 +207,49 @@ func carve(world_pos: Vector3, radius: float, target_y: float, max_volume: float
 	if want <= 0.0:
 		return Vector2.ZERO
 	var k_scale := minf(1.0, max_volume / want)
-	var removed := 0.0
-	var solid := 0.0
+	var result := Vector2.ZERO
 	for i in takes:
-		var t: float = takes[i] * k_scale
-		var from_loose := minf(t, loose[i])
-		height[i] -= t
-		loose[i] -= from_loose
-		grass[i] = 0
-		removed += t * cell_area
-		solid += (t - from_loose) * cell_area
+		result += _remove(i, takes[i] * k_scale, out_mix)
 	_touch(rect)
-	return Vector2(removed, solid)
+	return result
+
+
+## Takes [param t] metres off the top of column [param i]: loose first (in
+## proportion to its mix), then native ground. Returns Vector2(volume,
+## native volume) and adds per-material volumes into [param out_mix].
+func _remove(i: int, t: float, out_mix: Array[float]) -> Vector2:
+	var cell_area := cell_size * cell_size
+	var track := out_mix.size() == Soil.COUNT
+	var from_loose := minf(t, loose[i])
+	if from_loose > 0.0:
+		var f := from_loose / loose[i]
+		for m in Soil.COUNT:
+			var take := loose_mat[i * 4 + m] * f
+			loose_mat[i * 4 + m] -= take
+			if track:
+				out_mix[m] += take * cell_area
+		loose[i] -= from_loose
+	var from_solid := t - from_loose
+	if from_solid > 0.0 and track:
+		var top := height[i] - from_loose
+		out_mix[material_at(i, top - from_solid * 0.5)] += from_solid * cell_area
+	height[i] -= t
+	grass[i] = 0
+	_update_cell_tan(i)
+	return Vector2(t * cell_area, from_solid * cell_area)
 
 
 ## Drops [param volume] m^3 of loose material in a soft mound of
-## [param radius] around [param world_pos]. Returns the volume placed.
-func deposit(world_pos: Vector3, radius: float, volume: float) -> float:
+## [param radius] around [param world_pos]. [param mix] gives the share of
+## each material (any scale; defaults to topsoil). Returns the volume placed.
+func deposit(world_pos: Vector3, radius: float, volume: float, mix: Array[float] = []) -> float:
 	if volume <= 0.0:
 		return 0.0
+	var fr: Array[float] = Soil.pure(Soil.TOPSOIL)
+	if mix.size() == Soil.COUNT and Soil.total(mix) > 0.0:
+		var tm := Soil.total(mix)
+		for m in Soil.COUNT:
+			fr[m] = mix[m] / tm
 	var g := _world_to_grid(world_pos)
 	var r_cells := maxf(radius / cell_size, 0.75)
 	var rect := _circle_rect(g, r_cells)
@@ -207,9 +273,35 @@ func deposit(world_pos: Vector3, radius: float, volume: float) -> float:
 		var add: float = h_total * weights[i] / total_w
 		height[i] += add
 		loose[i] += add
+		for m in Soil.COUNT:
+			loose_mat[i * 4 + m] += add * fr[m]
 		grass[i] = 0
+		_update_cell_tan(i)
 	_touch(rect)
 	return volume
+
+
+## Total loose volume of each material on the map (for tests / stats).
+func loose_volumes() -> Array[float]:
+	var out: Array[float] = Soil.empty()
+	var n := loose.size()
+	for i in n:
+		for m in Soil.COUNT:
+			out[m] += loose_mat[i * 4 + m]
+	for m in Soil.COUNT:
+		out[m] *= cell_size * cell_size
+	return out
+
+
+func _update_cell_tan(i: int) -> void:
+	var t := loose[i]
+	if t <= 1e-6:
+		_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
+		return
+	var acc := 0.0
+	for m in Soil.COUNT:
+		acc += _tan_loose[m] * loose_mat[i * 4 + m]
+	_tan_cell[i] = acc / t
 
 
 ## Runs settling until the terrain is at rest (or [param max_iterations]).
@@ -239,7 +331,6 @@ func reset_terrain() -> void:
 # --------------------------------------------------------------------------
 
 func _physics_process(_delta: float) -> void:
-	_update_repose()
 	for _n in settle_iterations_per_frame:
 		if not _active.has_area():
 			break
@@ -250,16 +341,13 @@ func _physics_process(_delta: float) -> void:
 ## One relaxation pass over the active region. Each pair of neighbouring
 ## columns (4-way plus diagonals) is checked once; any slope steeper than the
 ## allowed angle moves half the excess downhill, which conserves volume and
-## converges without oscillating.
+## converges without oscillating. The allowed angle comes from whatever is
+## on the high side: its loose mix, or the native material in its face.
 func _settle_step() -> void:
 	var rect := _active
 	var n := verts_per_side
 	var d_axis := cell_size
 	var d_diag := cell_size * sqrt(2.0)
-	var lim_loose_axis := _tan_loose * d_axis
-	var lim_loose_diag := _tan_loose * d_diag
-	var lim_solid_axis := _tan_solid * d_axis
-	var lim_solid_diag := _tan_solid * d_diag
 	var minx := cells + 1
 	var minz := cells + 1
 	var maxx := -1
@@ -276,7 +364,7 @@ func _settle_step() -> void:
 				if bx < 0 or bx > cells or bz > cells:
 					continue
 				var b := bz * n + bx
-				var diag := k >= 2
+				var dist := d_diag if k >= 2 else d_axis
 				var hi := a
 				var lo := b
 				var diff := height[a] - height[b]
@@ -284,29 +372,39 @@ func _settle_step() -> void:
 					hi = b
 					lo = a
 					diff = -diff
-				var lim_s := lim_solid_diag if diag else lim_solid_axis
-				var lim_l := lim_loose_diag if diag else lim_loose_axis
 				var moved := 0.0
-				# Over-steep compacted ground breaks off and becomes loose. Only
-				# the exposed compacted face counts: a loose pile sitting on flat
-				# ground must not make the ground under it collapse.
-				var face := height[hi] - loose[hi] - height[lo]
-				if face > lim_s:
-					var solid_hi := height[hi] - loose[hi] - floor_height
-					var c := minf((face - lim_s) * 0.5, maxf(solid_hi, 0.0))
-					if c > settle_epsilon:
-						loose[hi] += c
-						grass[hi] = 0
-						moved = c
-				# Loose material slides down to the angle of repose.
+				# Over-steep native ground breaks off and becomes loose. Only the
+				# exposed native face counts: a loose pile sitting on top of
+				# flat ground doesn't make the ground under it collapse.
+				var solid_top := height[hi] - loose[hi]
+				var face := solid_top - height[lo]
+				if face > _tan_solid_min * dist:
+					var mat := material_at(hi, solid_top - 0.01)
+					var lim_s := _tan_solid[mat] * dist
+					if face > lim_s:
+						var c := minf((face - lim_s) * 0.5, maxf(solid_top - floor_height, 0.0))
+						if c > settle_epsilon:
+							loose[hi] += c
+							loose_mat[hi * 4 + mat] += c
+							grass[hi] = 0
+							_update_cell_tan(hi)
+							moved = c
+				# Loose material slides down to its angle of repose.
+				var lim_l := _tan_cell[hi] * dist
 				if diff > lim_l and loose[hi] > 0.0:
 					var m := minf((diff - lim_l) * 0.5, loose[hi])
 					if m > 0.0:
+						var f := m / loose[hi]
+						for q in Soil.COUNT:
+							var mv := loose_mat[hi * 4 + q] * f
+							loose_mat[hi * 4 + q] -= mv
+							loose_mat[lo * 4 + q] += mv
 						height[hi] -= m
 						loose[hi] -= m
 						height[lo] += m
 						loose[lo] += m
 						grass[lo] = 0
+						_update_cell_tan(lo)
 						moved = maxf(moved, m)
 				if moved > settle_epsilon:
 					minx = mini(minx, mini(x, bx))
@@ -340,27 +438,38 @@ func _generate_initial() -> void:
 	var n := verts_per_side
 	height.resize(n * n)
 	loose.resize(n * n)
+	loose_mat.resize(n * n * 4)
+	loose_mat.fill(0.0)
 	grass.resize(n * n)
+	orig.resize(n * n)
+	sand_mask.resize(n * n)
+	_tan_cell.resize(n * n)
+	if _tan_loose.is_empty():
+		_update_repose()
 	var noise := FastNoiseLite.new()
 	noise.seed = noise_seed
 	noise.frequency = 0.04
 	noise.fractal_octaves = 4
+	var sand_noise := FastNoiseLite.new()
+	sand_noise.seed = noise_seed + 7
+	sand_noise.frequency = 0.06
 	for z in n:
 		for x in n:
 			var i := z * n + x
 			var wx := (x - cells * 0.5) * cell_size
 			var wz := (z - cells * 0.5) * cell_size
 			height[i] = noise.get_noise_2d(wx, wz) * 1.2
+			orig[i] = height[i]
 			loose[i] = 0.0
 			grass[i] = 1
+			sand_mask[i] = 1 if sand_noise.get_noise_2d(wx, wz) > 0.15 else 0
+			_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
 
 
 func _build_nodes() -> void:
 	if terrain_material == null:
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.vertex_color_is_srgb = true
-		mat.roughness = 0.95
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/terrain.gdshader")
 		terrain_material = mat
 	var cpc := cells / chunk_cells
 	for cz in cpc:
@@ -430,9 +539,6 @@ func _build_chunk(cx: int, cz: int) -> void:
 	var n := verts_per_side
 	var half := cells * 0.5
 	var grass_col := Color(0.2, 0.33, 0.12)
-	var soil_col := Color(0.36, 0.25, 0.16)
-	var loose_col := Color(0.55, 0.41, 0.27)
-	var deep_col := Color(0.42, 0.33, 0.24)
 	var k := 0
 	for lz in cv:
 		var z := cz * chunk_cells + lz
@@ -451,12 +557,16 @@ func _build_chunk(cx: int, cz: int) -> void:
 			if grass[i] == 1 and nrm.y > 0.8:
 				col = grass_col
 			else:
-				# Darker, redder soil the deeper below the original surface.
-				col = soil_col.lerp(deep_col, clampf(-h * 0.25, 0.0, 1.0))
-				col = col.lerp(loose_col, clampf(loose[i] / 0.15, 0.0, 1.0))
-			# Per-vertex jitter so flat ground doesn't look like plastic.
-			var jitter := float(((x * 73856093) ^ (z * 19349663)) & 1023) / 1023.0
-			colors[k] = col.darkened(jitter * 0.07)
+				# Exposed native layer, covered by whatever loose mix is on top.
+				col = Soil.COLOR_SOLID[material_at(i, h - loose[i] - 0.01)]
+				var l := loose[i]
+				if l > 1e-4:
+					var lc := Color(0, 0, 0)
+					for m in Soil.COUNT:
+						lc += Soil.COLOR_LOOSE[m] * (loose_mat[i * 4 + m] / l)
+					col = col.lerp(lc, clampf(l / 0.06, 0.0, 1.0))
+				col.a = 1.0
+			colors[k] = col
 			k += 1
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
