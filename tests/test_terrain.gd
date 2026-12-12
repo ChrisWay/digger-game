@@ -21,6 +21,7 @@ func _process(_delta: float) -> bool:
 	_test_undercut_wall_collapses()
 	_test_rain_slumps_clay()
 	_test_compacted_fill_stands_steeper()
+	_test_chunk_rebuilds_dont_starve()
 	if _failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if _failures > 0 else 0)
@@ -228,3 +229,29 @@ func _test_compacted_fill_stands_steeper() -> void:
 	t.deposit(Vector3.ZERO, 0.3, 0.2, Soil.pure(Soil.CLAY))
 	_check(t.compaction_at(Vector3.ZERO) < c, "fresh spoil on top dilutes it (%.2f)" % t.compaction_at(Vector3.ZERO))
 	t.free()
+
+
+## Two spots edited every frame (blade in front, bucket behind) with only
+## room for one chunk rebuild a frame: both must still be rebuilt promptly
+## instead of the one nearer the camera hogging the budget.
+func _test_chunk_rebuilds_dont_starve() -> void:
+	print("chunk rebuilds don't starve")
+	var t := _make_terrain()
+	t._flush_dirty()
+	var max_wait := 0
+	var rebuilt_far := 0
+	for frame in 20:
+		t.deposit(Vector3(-3.0, 0.0, -3.0), 0.3, 0.001)
+		t.deposit(Vector3(3.0, 0.0, 3.0), 0.3, 0.001)
+		var far := 15  # chunk index of the (+3, +3) corner in a 4x4 grid
+		var was_pending: bool = t._pending.has(far)
+		t._flush_dirty(0.0)  # a zero budget still rebuilds exactly one chunk
+		if was_pending and not t._pending.has(far):
+			rebuilt_far += 1
+		var oldest: int = t._frame
+		for c in t._pending:
+			oldest = mini(oldest, t._pending[c])
+		max_wait = maxi(max_wait, t._frame - oldest)
+	_check(max_wait <= 2, "oldest dirty chunk waited at most %d frames" % max_wait)
+	_check(rebuilt_far >= 5, "far spot rebuilt %d times in 20 frames" % rebuilt_far)
+	t.queue_free()
