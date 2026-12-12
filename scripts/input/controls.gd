@@ -34,6 +34,7 @@ const BINDINGS := {
 	"recover_machine": [[KEY_BACKSPACE], [], []],
 	"toggle_help": [[KEY_H], [], []],
 	"toggle_fullscreen": [[KEY_F11], [], []],
+	"toggle_stats": [[KEY_F3], [], []],
 }
 
 

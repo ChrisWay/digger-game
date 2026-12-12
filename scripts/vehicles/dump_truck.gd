@@ -33,6 +33,7 @@ func _ready() -> void:
 	_terrain = get_node(terrain_path) as DigTerrain
 	rotation.y = deg_to_rad(yaw_deg)
 	_build()
+	Machine.merge_static_meshes(self)
 	_snap_to_ground()
 	_home = global_transform
 
@@ -174,6 +175,7 @@ func _build() -> void:
 	lm.size = Vector3(bx - 0.02, 1.0, bz - 0.02)
 	_load_mesh.mesh = lm
 	_load_mesh.material_override = _m(Color(0.5, 0.37, 0.24))
+	_load_mesh.set_meta("keep", true)
 	add_child(_load_mesh)
 	_update_load_visual()
 	# Wheels: one steer axle, three at the back.

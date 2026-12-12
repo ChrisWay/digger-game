@@ -66,6 +66,12 @@ signal terrain_changed
 ## half the size: four times the columns for finer piles and trench walls.
 ## Ignored on the standard build.
 @export var fine_cells: bool = false
+## Time per frame the GDScript settling may use (ms). The C# solver is fast
+## enough to always run every pass.
+@export var settle_budget_ms: float = 4.0
+## Time per frame for rebuilding chunk meshes and collision (ms). Dirty
+## chunks nearest the camera go first; the rest wait for the next frame.
+@export var mesh_budget_ms: float = 4.0
 ## Camera distances (m) beyond which chunks drop to 1/2, 1/4 and 1/8 detail.
 @export var lod_distances := PackedFloat32Array([24.0, 48.0, 96.0])
 @export var terrain_material: Material
@@ -99,6 +105,12 @@ var _noise: FastNoiseLite
 var _relief: FastNoiseLite
 ## C# settling solver (SettleSolver.cs) when running on a .NET build, else null.
 var _solver: Object = null
+## Smoothed timings for the F3 overlay.
+var stats_settle_ms := 0.0
+var stats_mesh_ms := 0.0
+var stats_passes := 0
+var stats_chunks := 0
+var _pending := {}  ## chunk index -> true: dirty chunks not rebuilt yet
 
 const LOD_STEPS := [1, 2, 4, 8]
 ## Chunk rebuilds allowed per frame for detail changes (dirty chunks always
@@ -141,6 +153,15 @@ func _make_solver() -> Object:
 	if script == null or not script.can_instantiate():
 		return null
 	return script.new()
+
+
+## The gentlest slope anything can stand at right now (loose, compacted or
+## native): steeper pairs might move, gentler ones can't.
+func _tan_floor() -> float:
+	var t := minf(_tan_solid_min, _tan_solid_min * compacted_strength)
+	for v in _tan_loose:
+		t = minf(t, v)
+	return t
 
 
 ## True when settling runs in C# (see SettleSolver.cs).
@@ -477,20 +498,28 @@ func reset_terrain() -> void:
 # --------------------------------------------------------------------------
 
 func _physics_process(_delta: float) -> void:
-	# Big regions (e.g. the whole worked area after rain) get fewer passes
-	# per frame so the frame rate holds; they still settle over a few seconds.
+	var t0 := Time.get_ticks_usec()
+	var budget := int(settle_budget_ms * 1000.0)
+	var passes := 0
 	if _solver:
 		if _active.has_area():
-			_settle_native(settle_iterations_per_frame)
-		_flush_dirty()
-		return
-	var area := _active.get_area()
-	var passes := settle_iterations_per_frame if area < 20000 else maxi(1, 60000 / maxi(area, 1))
-	for _n in passes:
-		if not _active.has_area():
-			break
-		_settle_step()
-	_flush_dirty()
+			passes = _settle_native(settle_iterations_per_frame)
+	else:
+		# Up to settle_iterations_per_frame passes, but stop when the frame's
+		# time budget is used up: a big slump then takes a little longer
+		# instead of dragging the frame rate down.
+		while passes < settle_iterations_per_frame and _active.has_area():
+			_settle_step()
+			passes += 1
+			if Time.get_ticks_usec() - t0 > budget:
+				break
+	var t1 := Time.get_ticks_usec()
+	var chunks := _flush_dirty(mesh_budget_ms)
+	var t2 := Time.get_ticks_usec()
+	stats_settle_ms = lerpf(stats_settle_ms, (t1 - t0) / 1000.0, 0.1)
+	stats_mesh_ms = lerpf(stats_mesh_ms, (t2 - t1) / 1000.0, 0.1)
+	stats_passes = passes
+	stats_chunks = chunks
 
 
 func _process(delta: float) -> void:
@@ -514,22 +543,32 @@ func _settle_step() -> void:
 	var minz := cells + 1
 	var maxx := -1
 	var maxz := -1
-	# Forward neighbour offsets: (+x), (+z), (+x+z), (-x+z)
-	var offs := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 1)]
+	# Forward neighbour offsets: (+x), (+z), (+x+z), (-x+z), as index steps.
+	var dx := PackedInt32Array([1, 0, 1, -1])
+	var dz := PackedInt32Array([0, 1, 1, 1])
+	var step := PackedInt32Array([1, n, n + 1, n - 1])
+	var dists := PackedFloat32Array([d_axis, d_axis, d_diag, d_diag])
+	# Below this slope nothing can move (no repose angle is gentler), so
+	# pairs at rest, by far the most common, are skipped after one compare.
+	var t_min := _tan_floor()
+	var quiet := PackedFloat32Array([t_min * d_axis, t_min * d_axis, t_min * d_diag, t_min * d_diag])
 	for z in range(rect.position.y, rect.end.y):
+		var last_row := z >= cells
 		for x in range(rect.position.x, rect.end.x):
 			var a := z * n + x
+			var ha := height[a]
 			for k in 4:
-				var o: Vector2i = offs[k]
-				var bx := x + o.x
-				var bz := z + o.y
-				if bx < 0 or bx > cells or bz > cells:
+				var bx := x + dx[k]
+				if bx < 0 or bx > cells or (last_row and k > 0):
 					continue
-				var b := bz * n + bx
-				var dist := d_diag if k >= 2 else d_axis
+				var b := a + step[k]
+				var diff := ha - height[b]
+				if absf(diff) <= quiet[k]:
+					continue
+				var bz := z + dz[k]
+				var dist := dists[k]
 				var hi := a
 				var lo := b
-				var diff := height[a] - height[b]
 				if diff < 0.0:
 					hi = b
 					lo = a
@@ -574,6 +613,7 @@ func _settle_step() -> void:
 					maxx = maxi(maxx, maxi(x, bx))
 					minz = mini(minz, z)
 					maxz = maxi(maxz, bz)
+				ha = height[a]
 	if maxx < 0:
 		_active = Rect2i()
 		return
@@ -844,21 +884,50 @@ func _rebuild_all() -> void:
 	_flush_dirty()
 
 
-func _flush_dirty() -> void:
-	if not _dirty.has_area():
-		return
-	var cpc := cells / chunk_cells
-	# Normals depend on neighbours, so widen by one when picking chunks.
-	var r := _dirty.grow(1)
-	var c0x := clampi(r.position.x / chunk_cells, 0, cpc - 1)
-	var c0z := clampi(r.position.y / chunk_cells, 0, cpc - 1)
-	var c1x := clampi((r.end.x - 1) / chunk_cells, 0, cpc - 1)
-	var c1z := clampi((r.end.y - 1) / chunk_cells, 0, cpc - 1)
-	for cz in range(c0z, c1z + 1):
-		for cx in range(c0x, c1x + 1):
-			_build_chunk(cx, cz)
-			_update_chunk_collision(cx, cz)
-	_dirty = Rect2i()
+## Rebuilds the meshes and collision of chunks touched since the last call.
+## With a [param budget_ms], chunks nearest the camera go first and any left
+## over when the time is up are done on later frames. Returns how many were
+## rebuilt.
+func _flush_dirty(budget_ms: float = -1.0) -> int:
+	if _dirty.has_area():
+		var cpc := cells / chunk_cells
+		# Normals depend on neighbours, so widen by one when picking chunks.
+		var r := _dirty.grow(1)
+		var c0x := clampi(r.position.x / chunk_cells, 0, cpc - 1)
+		var c0z := clampi(r.position.y / chunk_cells, 0, cpc - 1)
+		var c1x := clampi((r.end.x - 1) / chunk_cells, 0, cpc - 1)
+		var c1z := clampi((r.end.y - 1) / chunk_cells, 0, cpc - 1)
+		for cz in range(c0z, c1z + 1):
+			for cx in range(c0x, c1x + 1):
+				_pending[cz * cpc + cx] = true
+		_dirty = Rect2i()
+	if _pending.is_empty():
+		return 0
+	var order: Array = _pending.keys()
+	if budget_ms >= 0.0 and order.size() > 1:
+		var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+		if cam:
+			var p := to_local(cam.global_position)
+			var cpc := cells / chunk_cells
+			var half := cells * 0.5
+			var size := chunk_cells * cell_size
+			order.sort_custom(func(a: int, b: int) -> bool:
+				var ax := ((a % cpc + 0.5) * chunk_cells - half) * cell_size - p.x
+				var az := ((a / cpc + 0.5) * chunk_cells - half) * cell_size - p.z
+				var bx := ((b % cpc + 0.5) * chunk_cells - half) * cell_size - p.x
+				var bz := ((b / cpc + 0.5) * chunk_cells - half) * cell_size - p.z
+				return ax * ax + az * az < bx * bx + bz * bz)
+	var t0 := Time.get_ticks_usec()
+	var done := 0
+	var cpc2 := cells / chunk_cells
+	for c: int in order:
+		_build_chunk(c % cpc2, c / cpc2)
+		_update_chunk_collision(c % cpc2, c / cpc2)
+		_pending.erase(c)
+		done += 1
+		if budget_ms >= 0.0 and Time.get_ticks_usec() - t0 > budget_ms * 1000.0:
+			break
+	return done
 
 
 func _update_chunk_collision(cx: int, cz: int) -> void:
@@ -934,6 +1003,10 @@ func _build_chunk(cx: int, cz: int) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(0, terrain_material)
 	_chunks[c].mesh = mesh
+	# Only full-detail chunks near the camera cast shadows: gentle distant
+	# ground barely shows them, and each caster costs a draw per cascade.
+	_chunks[c].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _chunk_lod[c] == 0 \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 # --------------------------------------------------------------------------

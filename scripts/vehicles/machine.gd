@@ -528,3 +528,55 @@ func _update_cylinders() -> void:
 		var rod_len := length * 0.55
 		(c[0] as Node3D).global_transform = Transform3D(Basis(x, y * barrel_len, z), pa + y * barrel_len * 0.5)
 		(c[1] as Node3D).global_transform = Transform3D(Basis(x, y * rod_len, z), pb - y * rod_len * 0.5)
+
+
+## Merges the static primitive parts of a rig into one mesh per parent node
+## and material, so a machine costs a handful of draw calls instead of
+## hundreds (each part is drawn again for every shadow cascade). Only leaf
+## MeshInstance3Ds are merged; top-level parts (rams), parts with children
+## and parts tagged with [code]set_meta("keep", true)[/code] (soil loads that
+## scale or recolour at runtime) stay as they are.
+static func merge_static_meshes(root: Node) -> int:
+	var removed := 0
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		var groups := {}
+		var order: Array = []
+		for child in node.get_children():
+			if child.get_child_count() > 0 or not child is MeshInstance3D:
+				stack.append(child)
+				continue
+			var mi := child as MeshInstance3D
+			if mi.top_level or not mi.visible or mi.has_meta("keep") or mi.mesh == null \
+					or mi.mesh.get_surface_count() != 1:
+				continue
+			var key := "%d|%s" % [mi.material_override.get_instance_id() if mi.material_override else 0,
+					"prim" if mi.mesh is PrimitiveMesh else "array"]
+			if not groups.has(key):
+				groups[key] = []
+				order.append(key)
+			groups[key].append(mi)
+		var parts := 0
+		for key in order:
+			parts += (groups[key] as Array).size()
+		if parts < 2:
+			continue
+		var am := ArrayMesh.new()
+		for key in order:
+			var list: Array = groups[key]
+			var st := SurfaceTool.new()
+			for mi in list:
+				st.append_from(mi.mesh, 0, mi.transform)
+			st.commit(am)
+			am.surface_set_material(am.get_surface_count() - 1, (list[0] as MeshInstance3D).material_override)
+		var merged := MeshInstance3D.new()
+		merged.name = "Merged"
+		merged.mesh = am
+		node.add_child(merged)
+		for key in order:
+			for mi in groups[key]:
+				node.remove_child(mi)
+				mi.queue_free()
+				removed += 1
+	return removed
