@@ -30,6 +30,10 @@ var load_mix: Array[float] = Soil.empty()
 ## 0..1: how freely the arm moved last frame given what the bucket is
 ## buried in (1 = in the air). Set by the machine, used for engine sound.
 var resistance := 1.0
+## World position of the cutting edge as of the last update (for the HUD's
+## grade readout). Only valid once [member has_edge] is true.
+var edge_world := Vector3.ZERO
+var has_edge := false
 
 var _prev_edge := Vector3.ZERO
 var _has_prev := false
@@ -38,6 +42,8 @@ var _has_prev := false
 func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: float) -> void:
 	var xf := node.global_transform
 	var edge := xf * edge_local
+	edge_world = edge
+	has_edge = true
 	if not _has_prev:
 		_prev_edge = edge
 		_has_prev = true

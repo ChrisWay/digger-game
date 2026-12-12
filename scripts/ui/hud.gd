@@ -21,6 +21,11 @@ var _stab_bg: ColorRect
 var _stab: ColorRect
 var _warn: Label
 var _stats: Label
+## Set by main: the job board, for the active job's target level.
+var job_board: Node
+var _grade_panel: PanelContainer
+var _grade_edge: Label
+var _grade_ground: Label
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
@@ -61,6 +66,7 @@ func _ready() -> void:
 	_warn = _make_label(Vector2(480, 34), 20)
 	_stats = _make_label(Vector2(14, 0), 14)
 	_stats.visible = false
+	_build_grade_panel()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -151,6 +157,7 @@ func _process(_delta: float) -> void:
 		_bar.color = Soil.mix_color(machine.primary_bucket().load_mix)
 	if _stats.visible:
 		_update_stats()
+	_update_grade(free)
 	_help.visible = show_help
 	if free:
 		_help.text = HELP_FREE
@@ -173,3 +180,85 @@ func _mix_text(mix: Array[float]) -> String:
 
 func _litres(v: float) -> String:
 	return "%.0f L" % (v * 1000.0) if v < 0.995 else "%.2f m³" % v
+
+
+# --- Grade readout ---------------------------------------------------------
+# Like a machine-control display: while the active bucket is over a job with
+# a target level, shows how far its cutting edge, and the ground under it,
+# are from that level.
+
+func _build_grade_panel() -> void:
+	_grade_panel = PanelContainer.new()
+	_grade_panel.anchor_left = 0.5
+	_grade_panel.anchor_right = 0.5
+	_grade_panel.anchor_top = 1.0
+	_grade_panel.anchor_bottom = 1.0
+	_grade_panel.offset_left = -190
+	_grade_panel.offset_right = 190
+	_grade_panel.offset_top = -86
+	_grade_panel.offset_bottom = -16
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.05, 0.06, 0.62)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 8
+	_grade_panel.add_theme_stylebox_override("panel", sb)
+	add_child(_grade_panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	_grade_panel.add_child(v)
+	_grade_edge = Label.new()
+	_grade_edge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_grade_edge.add_theme_font_size_override("font_size", 22)
+	v.add_child(_grade_edge)
+	_grade_ground = Label.new()
+	_grade_ground.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_grade_ground.add_theme_font_size_override("font_size", 15)
+	_grade_ground.add_theme_color_override("font_color", Color(0.88, 0.88, 0.88))
+	v.add_child(_grade_ground)
+	_grade_panel.visible = false
+
+
+func _update_grade(free: bool) -> void:
+	var g: Dictionary = job_board.active_grade() if job_board else {}
+	var b: BucketSoil = machine.primary_bucket() if machine and not free else null
+	var vis := not g.is_empty() and b != null and b.has_edge
+	if vis:
+		var r: Rect2 = g.rect
+		vis = r.grow(1.5).has_point(Vector2(b.edge_world.x, b.edge_world.z))
+	_grade_panel.visible = vis
+	if not vis:
+		return
+	var level: float = g.level
+	var tol: float = g.tol
+	var e := b.edge_world.y - level
+	var text := ""
+	var col := Color.WHITE
+	if e > tol:
+		text = "▼  Bucket edge %s above level" % _cm(e)
+		col = Color(1.0, 0.82, 0.25)
+	elif e >= -tol:
+		text = "●  Bucket edge on level"
+		col = Color(0.4, 1.0, 0.45)
+	else:
+		text = "▲  Bucket edge %s below level" % _cm(-e)
+		col = Color(1.0, 0.5, 0.15) if -e <= g.low else Color(1.0, 0.3, 0.25)
+	_grade_edge.text = text
+	_grade_edge.add_theme_color_override("font_color", col)
+	var r2: Rect2 = g.rect
+	if r2.has_point(Vector2(b.edge_world.x, b.edge_world.z)):
+		var gd := _terrain.get_height_at(b.edge_world) - level
+		if gd > tol:
+			_grade_ground.text = "Ground here: %s still to dig" % _cm(gd)
+		elif gd >= -tol:
+			_grade_ground.text = "Ground here: on level"
+		else:
+			_grade_ground.text = "Ground here: %s too low" % _cm(-gd)
+	else:
+		_grade_ground.text = "Outside the job area"
+
+
+func _cm(m: float) -> String:
+	return ("%d cm" % roundi(m * 100.0)) if m < 1.0 else ("%.2f m" % m)

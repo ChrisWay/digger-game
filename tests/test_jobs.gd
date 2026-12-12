@@ -32,8 +32,14 @@ func _physics_process(_dt: float) -> bool:
 	job._check_timer = 0.0
 	job._physics_process(0.016)
 	check(job.progress < 0.05, "starts at %d%%" % roundi(job.progress * 100))
+	var g: Dictionary = board.active_grade()
+	check(not g.is_empty() and absf(g.level - (t.global_position.y + job.level)) < 1e-4,
+			"grade overlay target is the formation level")
+	var mat: ShaderMaterial = t.terrain_material
+	check(mat.get_shader_parameter("grade_enabled") == true
+			and absf(mat.get_shader_parameter("grade_level") - g.level) < 1e-4, "terrain shader shows the level")
 	for i in job._cells:
-		var target := t.orig[i] - job.depth - 0.02
+		var target: float = job.level - 0.02
 		if t.height[i] > target:
 			t._remove(i, t.height[i] - target, [])
 	job._check_timer = 0.0

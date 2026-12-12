@@ -103,7 +103,7 @@ yaw_deg = -90.0
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 0, -6.5)
 script = ExtResource("9_foundation")
 title = "Dig the footings"
-brief = "Mini digger: dig the pegged-out pit 4 m × 3 m down to 1 m below the original ground. Don't go more than 25 cm too deep."
+brief = "Mini digger: dig the pegged-out pit 4 m × 3 m to a flat bottom 1 m down (green on the ground and the readout at the bottom tell you when you're there). Don't go more than 25 cm too deep."
 
 [node name="SandBay" type="Node3D" parent="Jobs"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -17, 0, -8)
@@ -116,7 +116,7 @@ heap_offset = Vector3(9, 0, 7)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 9)
 script = ExtResource("11_level")
 title = "Level the pad"
-brief = "Mini digger blade: grade the 6 m × 6 m pad flat to the red laser level, within ±6 cm."
+brief = "Mini digger blade: grade the 6 m × 6 m pad flat to the laser level, within ±6 cm. Amber is high, green is on level, red is low."
 
 [node name="LoadTrucks" type="Node3D" parent="Jobs"]
 script = ExtResource("12_truckjob")
