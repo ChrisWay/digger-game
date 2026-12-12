@@ -46,6 +46,7 @@ func _ready() -> void:
 	_foot_half_length = wheelbase * 0.5
 	_foot_half_width = drum_width * 0.5
 	max_climb_deg = 25.0
+	operating_mass = 7000.0
 	compaction_per_pass = static_compaction
 	_build_rig()
 	_follow_ground(1.0)
@@ -83,14 +84,15 @@ Gamepad: D-pad drive"""
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if controls_enabled and event.is_action_pressed("swap_seat"):
+	if can_operate() and event.is_action_pressed("swap_seat"):
 		vibrating = not vibrating
 
 
 func _physics_process(delta: float) -> void:
+	_begin_frame()
 	var throttle := 0.0
 	var steer_in := 0.0
-	if controls_enabled:
+	if can_operate():
 		throttle = Controls.axis("drive_back", "drive_forward")
 		steer_in = Controls.axis("turn_right", "turn_left")
 	compaction_per_pass = vibrating_compaction if vibrating else static_compaction
@@ -118,6 +120,22 @@ func _physics_process(delta: float) -> void:
 	var vib := 0.35 * _shake
 	_set_hydraulics([vib], 0, absf(throttle), 1.0)
 	engine_load = clampf(engine_load + vib, 0.0, 1.0)
+	_update_stability(delta)
+
+
+## A heavy drum at the front, engine and cab at the back (GUESSES).
+func _mass_points() -> Array:
+	var hb := wheelbase * 0.5
+	return [
+		[Vector3(0.0, drum_radius, -hb), operating_mass * 0.45],
+		[Vector3(0.0, 1.3, hb * 0.6), operating_mass * 0.55],
+	]
+
+
+func _support_polygon() -> PackedVector2Array:
+	var hb := wheelbase * 0.5
+	var w := drum_width * 0.5
+	return PackedVector2Array([Vector2(-w, -hb), Vector2(w, -hb), Vector2(0.9, hb), Vector2(-0.9, hb)])
 
 
 func _build_rig() -> void:

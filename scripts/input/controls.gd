@@ -31,6 +31,7 @@ const BINDINGS := {
 	"next_job": [[KEY_M], [JOY_BUTTON_START], []],
 	"toggle_rain": [[KEY_R], [], []],
 	"reset_terrain": [[KEY_F5], [], []],
+	"recover_machine": [[KEY_BACKSPACE], [], []],
 	"toggle_help": [[KEY_H], [], []],
 }
 

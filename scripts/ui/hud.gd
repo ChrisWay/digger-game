@@ -14,10 +14,14 @@ var _terrain: DigTerrain
 var machine: Machine
 var _bar_bg: ColorRect
 var _bar: ColorRect
+var _stab_bg: ColorRect
+var _stab: ColorRect
+var _warn: Label
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
-Tab         switch machine   M next job   R rain   F5 reset site   H hide help"""
+Tab         switch machine   M next job   R rain   F5 reset site   H hide help
+            Bars: bucket load, stability (Backspace rights a tipped machine)"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
 C cycle camera   F5 reset   H hide help"""
@@ -38,6 +42,18 @@ func _ready() -> void:
 	_bar.position = Vector2(16, 42)
 	_bar.size = Vector2(0, 10)
 	add_child(_bar)
+	# Stability: how far the centre of mass is inside the footprint.
+	_stab_bg = ColorRect.new()
+	_stab_bg.color = Color(0, 0, 0, 0.45)
+	_stab_bg.position = Vector2(244, 40)
+	_stab_bg.size = Vector2(220, 14)
+	_stab_bg.tooltip_text = "Stability"
+	add_child(_stab_bg)
+	_stab = ColorRect.new()
+	_stab.position = Vector2(2, 2)
+	_stab.size = Vector2(0, 10)
+	_stab_bg.add_child(_stab)
+	_warn = _make_label(Vector2(480, 34), 20)
 
 
 func _make_label(pos: Vector2, font_size: int) -> Label:
@@ -69,6 +85,15 @@ func _process(_delta: float) -> void:
 			cap = b.capacity
 			what = "Bucket %s / %s  %.2f t %s" % [_litres(fill), _litres(cap), b.mass_t(), _mix_text(b.load_mix)]
 		what = "%s  ·  %s  %s" % [machine.display_name, what, machine.status_text()]
+	_warn.visible = not free and machine != null and machine.stability_text() != ""
+	if _warn.visible:
+		_warn.text = "⚠  " + machine.stability_text()
+		var hot := machine.tipped_over or machine.tip_angle > 0.0
+		_warn.add_theme_color_override("font_color", Color(1.0, 0.3, 0.2) if hot else Color(1.0, 0.8, 0.2))
+	_stab_bg.visible = not free and machine != null
+	if machine:
+		_stab.size.x = 216.0 * machine.stability
+		_stab.color = Color(0.9, 0.2, 0.15).lerp(Color(0.3, 0.85, 0.35), clampf(machine.stability * 2.0, 0.0, 1.0))
 	var wet := ""
 	if _terrain.moisture > 0.02:
 		wet = "· ground %d%% wet" % roundi(_terrain.moisture * 100.0)

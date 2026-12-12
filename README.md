@@ -64,6 +64,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Cycle camera (follow, cab, free) | `C` | Back |
 | Look / orbit | Middle mouse drag | |
 | Zoom | Mouse wheel | |
+| Right a tipped machine | `Backspace` | |
 | Reset the site | `F5` | |
 | Hide help | `H` | |
 
@@ -147,6 +148,19 @@ number. The excavator script has `MINI` and `LARGE` presets.
   fall, land, and become loose material of the same mix.
 - The mini digger's dozer blade carves anything above its edge and pushes it
   ahead.
+- **Machines can tip over.** Each machine shares its operating mass between
+  its parts (undercarriage, house and counterweight, boom, stick, bucket, plus
+  whatever soil is in the bucket). The centre of mass is projected along
+  gravity, plus any braking or cornering acceleration, onto the support
+  polygon: the tracks, the tyres, or the backhoe's stabiliser feet once they
+  are down. A corner hanging over a trench doesn't count, so the support
+  shrinks to the trench edge. If the centre of mass leaves the polygon, the
+  machine pivots about that edge as a rigid body. Swing the load back in time
+  and it rocks back down with a thump. Past about 55° it goes over. The second
+  bar in the HUD shows stability, and `Backspace` rights a tipped machine. On
+  flat ground the 20 t excavator holds a full bucket at full reach. A loaded
+  mini digger goes over on a 40° side slope, or with a track over a pit and the
+  arm swung out over it.
 
 ## Sound
 
@@ -166,6 +180,7 @@ godot --headless --path . -s res://tests/test_terrain.gd
 godot --headless --path . -s res://tests/test_excavator.gd
 godot --headless --path . -s res://tests/test_jobs.gd
 godot --headless --path . -s res://tests/test_roller.gd
+godot --headless --path . -s res://tests/test_tipping.gd
 ```
 
 Each prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
@@ -192,6 +207,6 @@ tests/                   Headless tests
 
 ## Ideas for next steps
 
-- Physics-based machines (tipping, bucket force limits) instead of kinematic ones.
+- Bucket force limits (digging force lifting the machine, slew inertia).
 - A larger world with terrain streaming, and a GPU (compute shader) or C# version of
   the settling pass if the GDScript one becomes a bottleneck.
