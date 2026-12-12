@@ -80,7 +80,7 @@ func help_text() -> String:
 V           vibration on / off (compacts much faster)
 Tip: roll loose fill in overlapping passes; compacted fill doesn't rut and
      holds a steeper bank. Darker soil = more compacted.
-Gamepad: D-pad drive"""
+Gamepad: RT go, LT brake / reverse, left stick or D-pad steer"""
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -93,8 +93,8 @@ func _physics_process(delta: float) -> void:
 	var throttle := 0.0
 	var steer_in := 0.0
 	if can_operate():
-		throttle = Controls.axis("drive_back", "drive_forward")
-		steer_in = Controls.axis("turn_right", "turn_left")
+		throttle = Controls.wheeled_throttle()
+		steer_in = Controls.wheeled_steer()
 	compaction_per_pass = vibrating_compaction if vibrating else static_compaction
 	steer = move_toward(steer, steer_in * max_steer_deg, steer_rate_deg * delta)
 	var target := throttle * max_speed

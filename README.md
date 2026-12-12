@@ -52,13 +52,13 @@ left joystick is the arrow keys and the right joystick is IJKL.
 
 | Input | Keyboard | Gamepad |
 |---|---|---|
-| Drive forward / back | `W` / `S` | D-pad up / down |
-| Turn | `A` / `D` | D-pad left / right |
+| Drive forward / back | `W` / `S` | Tracked: LT / RT drive the left / right track forward, LB / RB backward. Wheeled: RT go, LT brake / reverse |
+| Turn | `A` / `D` | Tracked: run the tracks at different speeds. Wheeled: left stick or D-pad |
 | Slew (swing the house) | `←` / `→` | Left stick X |
 | Stick out / in | `↑` / `↓` | Left stick Y |
 | Boom up / down | `I` / `K` | Right stick Y (push = down) |
 | Bucket curl (dig) / dump | `J` / `L` | Right stick X |
-| Dozer blade up / down | `T` / `G` | RB / LB |
+| Dozer blade up / down | `T` / `G` | D-pad up / down |
 | Switch machine | `Tab` | Y |
 | Backhoe loader: swivel seat (loader / backhoe). Roller: vibration | `V` | X |
 | Next job | `M` | Start |
