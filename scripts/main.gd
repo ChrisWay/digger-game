@@ -32,6 +32,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_mode(OrbitCamera.Mode.FOLLOW)
 	elif event.is_action_pressed("reset_terrain"):
 		terrain.reset_terrain()
+		$Scenery.prepare_site()
 		tool.empty_bucket()
 		for k in machines.size():
 			machines[k].empty_buckets()

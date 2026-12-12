@@ -80,7 +80,7 @@ func _physics_process(_dt: float) -> bool:
 			truck.try_catch(inside, 0.05, Soil.CLAY)
 			n += 1
 		# Fast-forward the truck's trip.
-		for s in 200:
+		for s in 500:
 			truck._physics_process(0.1)
 	tj._check_timer = 0.0
 	tj._physics_process(0.016)

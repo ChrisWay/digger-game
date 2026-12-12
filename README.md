@@ -10,7 +10,7 @@ file when you open it.
 
 ## Status
 
-Playable prototype on a 64 m site with four machines (press `Tab` to switch):
+Playable prototype on a 128 m fenced site with four machines (press `Tab` to switch):
 
 - **Mini digger** (~2.5 t, 60 L bucket, dozer blade)
 - **Backhoe loader** (~8 t, 1 m³ front loader bucket and 0.2 m³ backhoe).
@@ -90,7 +90,7 @@ then curl back (`J`) and lift (`I`) before driving off.
 ## How the ground works
 
 `scripts/terrain/dig_terrain.gd` (`DigTerrain`) is a heightfield: a grid of
-columns, 12.5 cm apart (a 64 m square site). Each column stores its surface
+columns, 12.5 cm apart (a 128 m square site, about a million columns). Each column stores its surface
 height and how much of that is **loose** material, broken down by material,
 sitting on **undisturbed** native ground.
 
@@ -124,8 +124,19 @@ sitting on **undisturbed** native ground.
 
 Settling is a relaxation pass over neighbouring columns (including diagonals)
 that only runs over the area that is still moving, so it costs nothing once the
-ground is at rest. The mesh is split into chunks and only the touched chunks
-are rebuilt; collision is a `HeightMapShape3D` fed from the same height array.
+ground is at rest. The mesh is split into 4 m chunks and only the touched chunks
+are rebuilt. Chunks further from the camera are drawn at 1/2, 1/4 or 1/8 detail,
+with skirts hiding the seams. Each chunk has its own `HeightMapShape3D` for
+collision, so digging only updates a small shape.
+
+### Around the site
+
+`scripts/world/scenery.gd` builds what's beyond the diggable area: the
+landscape out to 900 m, which meets the site at the fence and rises into wooded
+hills, plus a site fence with a gate and a stone road on the east side for the
+tipper trucks. On site there's a welfare cabin by the gate, plus 14 m³ gravel
+and sand stockpiles. The stockpiles are real loose material you can load, and
+they are tipped again after a reset. None of the scenery is deformable.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
 
@@ -208,5 +219,4 @@ tests/                   Headless tests
 ## Ideas for next steps
 
 - Bucket force limits (digging force lifting the machine, slew inertia).
-- A larger world with terrain streaming, and a GPU (compute shader) or C# version of
-  the settling pass if the GDScript one becomes a bottleneck.
+- Terrain streaming for sites much larger than 128 m.
