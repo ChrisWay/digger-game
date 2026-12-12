@@ -68,6 +68,7 @@ var _stick: Node3D
 var _bucket: Node3D
 var _blade: Node3D
 var _load_mesh: MeshInstance3D
+var _load_shown := -1.0
 var _track_wheels: Array[Node3D] = []
 var _track_phase := 0.0
 
@@ -291,7 +292,9 @@ func _apply_joints() -> void:
 		_blade.position.y = blade_height
 	var f := clampf(bucket_soil.fill / bucket_capacity, 0.0, 1.2)
 	_load_mesh.visible = f > 0.02
-	_load_mesh.scale = Vector3(1.0, maxf(f, 0.05), 1.0)
+	if _load_mesh.visible and absf(f - _load_shown) > 0.01:
+		_load_shown = f
+		_load_mesh.mesh = _load_shape(f)
 	if _load_mesh.visible:
 		(_load_mesh.material_override as StandardMaterial3D).albedo_color = Soil.mix_color(bucket_soil.load_mix)
 
@@ -491,6 +494,41 @@ func _build_house(u: float, yellow: Material, dark: Material, steel: Material, c
 			_bucket, Vector3(0.0, 0.12 * u, 0.05 * u), yellow, chrome, u)
 
 
+## The soil in the bucket for a fill fraction [param f]: it lies against
+## the curved back (the same profile as the shell, just inside it) and its
+## surface rises towards the mouth as the bucket fills, heaping past the
+## mouth when over full. It used to be a squashed sphere that poked out
+## through the back of the shell.
+func _load_shape(f: float) -> ArrayMesh:
+	var segs := 10
+	var hw := bucket_width * 0.5 * 0.94
+	var fill := clampf(f, 0.0, 1.0)
+	var heap := clampf(f - 1.0, 0.0, 0.3)
+	var back: Array[Vector3] = []
+	var top: Array[Vector3] = []
+	for k in segs + 1:
+		var t := float(k) / segs
+		var z := -bucket_length * t
+		var ys := (sin(t * PI) * bucket_length * 0.55 + t * 0.02 * track_length / 1.6) * 0.92
+		var yf := ys * (1.0 - sqrt(fill)) - sin(t * PI) * bucket_length * heap
+		back.append(Vector3(0.0, ys, z))
+		top.append(Vector3(0.0, minf(yf, ys), z))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var l := Vector3(-hw, 0.0, 0.0)
+	var r := Vector3(hw, 0.0, 0.0)
+	for k in segs:
+		# Soil surface facing the mouth.
+		st.add_vertex(top[k] + l); st.add_vertex(top[k] + r); st.add_vertex(top[k + 1] + l)
+		st.add_vertex(top[k] + r); st.add_vertex(top[k + 1] + r); st.add_vertex(top[k + 1] + l)
+		# Side faces between the surface and the back.
+		for side in [l, r]:
+			st.add_vertex(top[k] + side); st.add_vertex(back[k] + side); st.add_vertex(top[k + 1] + side)
+			st.add_vertex(back[k] + side); st.add_vertex(back[k + 1] + side); st.add_vertex(top[k + 1] + side)
+	st.generate_normals()
+	return st.commit()
+
+
 func _build_bucket_mesh(parent: Node3D, mat: Material, edge_mat: Material, u: float) -> void:
 	# Profile in the bucket's YZ plane: a curved back running from the pivot
 	# to the cutting edge, bulging to +Y. The mouth faces -Y.
@@ -536,20 +574,13 @@ func _build_bucket_mesh(parent: Node3D, mat: Material, edge_mat: Material, u: fl
 	for k in teeth:
 		var x := (k - (teeth - 1) * 0.5) * bucket_width / teeth
 		_box(parent, Vector3(0.035, 0.03, 0.08) * u, Vector3(x, -0.005 * u, -bucket_length - 0.04 * u), edge_mat)
-	# Load of soil inside the bucket, scaled by fill.
+	# Load of soil inside the bucket, shaped to the inside of the shell
+	# (see _load_shape), rebuilt as the fill changes.
 	_load_mesh = MeshInstance3D.new()
-	var lm := SphereMesh.new()
-	lm.radius = bucket_length * 0.42
-	lm.height = bucket_length * 0.5
-	_load_mesh.mesh = lm
 	var soil := _mat(Color(0.5, 0.37, 0.24), 0.0, 1.0)
+	soil.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_load_mesh.material_override = soil
 	_load_mesh.set_meta("keep", true)
-	var holder := Node3D.new()
-	holder.position = Vector3(0.0, bucket_length * 0.28, -bucket_length * 0.5)
-	parent.add_child(holder)
-	holder.add_child(_load_mesh)
-	_load_mesh.position = Vector3(0.0, -bucket_length * 0.12, 0.0)
-	_load_mesh.scale = Vector3(1.0, 0.05, 1.0)
-	lm.radius = bucket_width * 0.45
+	_load_mesh.visible = false
+	parent.add_child(_load_mesh)
 
