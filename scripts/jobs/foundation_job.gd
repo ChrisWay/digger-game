@@ -14,8 +14,8 @@ var _over := 0
 
 
 func start() -> void:
-	super()
 	_cells = _cells_in_rect(global_position, size)
+	super()
 
 
 func detail() -> String:
@@ -47,16 +47,21 @@ func _build_markers() -> void:
 	for k in 4:
 		_peg(corners[k])
 		_rope(corners[k], corners[(k + 1) % 4])
-	# Ghost of the finished pit so you can see how deep to go.
-	var ghost := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(size.x, depth, size.y)
-	ghost.mesh = bm
+	# The formation level: a plane at the target depth that shows through
+	# as you dig down to it.
+	var avg := 0.0
+	for i in _cells:
+		avg += terrain.orig[i]
+	avg /= maxf(_cells.size(), 1)
+	var plane := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = size
+	plane.mesh = pm
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.3, 0.7, 1.0, 0.18)
+	m.albedo_color = Color(0.3, 0.7, 1.0, 0.35)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	ghost.material_override = m
-	add_child(ghost)
-	ghost.global_position = Vector3(c.x, terrain.get_height_at(c) - depth * 0.5, c.z)
+	plane.material_override = m
+	add_child(plane)
+	plane.global_position = Vector3(c.x, terrain.global_position.y + avg - depth + 0.02, c.z)

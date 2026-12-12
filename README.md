@@ -99,6 +99,8 @@ sitting on **undisturbed** native ground.
   bucket depends on where and how deep you dig. The HUD shows the bucket's mix.
 - **Loose material** slides downhill until no slope is steeper than the angle
   of repose of what it's made of. Mixed piles use a blend.
+- **Tracks and tyres** sink into loose material (up to 25 cm) and shove it
+  out to the sides, leaving ruts. Native ground is firm.
 - **Native ground** stands steeper. An over-steep face collapses into loose
   material of whatever it was made of, which then slumps.
 - **Volume is conserved per material.** The bucket can only dump what it dug,
@@ -172,8 +174,7 @@ tests/                   Headless tests
 
 ## Ideas for next steps
 
-- Wet soil (rain makes clay sticky and sand stand steeper) and compaction
-  from tracks and wheels.
+- Wet soil (rain makes clay sticky and sand stand steeper) and compaction.
 - Physics-based machines (tipping, bucket force limits) instead of kinematic ones.
 - A larger world with terrain streaming, and a GPU (compute shader) or C# version of
   the settling pass if the GDScript one becomes a bottleneck.

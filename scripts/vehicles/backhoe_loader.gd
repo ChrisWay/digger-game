@@ -103,6 +103,16 @@ func primary_bucket() -> BucketSoil:
 	return hoe_soil if rear_mode else loader_soil
 
 
+func _contacts() -> Array:
+	var hb := wheelbase * 0.5
+	return [
+		[Vector3(-axle_track * 0.5, 0.0, -hb), front_wheel_radius * 0.45],
+		[Vector3(axle_track * 0.5, 0.0, -hb), front_wheel_radius * 0.45],
+		[Vector3(-axle_track * 0.5, 0.0, hb), rear_wheel_radius * 0.45],
+		[Vector3(axle_track * 0.5, 0.0, hb), rear_wheel_radius * 0.45],
+	]
+
+
 func empty_buckets() -> void:
 	loader_soil.empty()
 	hoe_soil.empty()

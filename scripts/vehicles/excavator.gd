@@ -143,6 +143,15 @@ func primary_bucket() -> BucketSoil:
 	return bucket_soil
 
 
+func _contacts() -> Array:
+	var out := []
+	for side in [-1.0, 1.0]:
+		for k in 4:
+			var z := (k / 3.0 - 0.5) * (track_length - track_height)
+			out.append([Vector3(side * track_gauge * 0.5, 0.0, z), track_width * 0.55])
+	return out
+
+
 func help_text() -> String:
 	var t := """Drive       W / S   forward / back      A / D  turn
 Slew        ← / →                       Stick  ↑ out / ↓ in

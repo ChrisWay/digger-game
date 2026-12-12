@@ -43,6 +43,8 @@ signal terrain_changed
 @export var settle_iterations_per_frame: int = 10
 ## Below this height change (m) a cell counts as at rest.
 @export var settle_epsilon: float = 0.0005
+## Deepest a track or tyre sinks into loose material, metres.
+@export var sink_depth: float = 0.25
 ## Random seed for the starting landscape.
 @export var noise_seed: int = 1337
 @export var terrain_material: Material
@@ -143,6 +145,55 @@ func get_height_at(world_pos: Vector3) -> float:
 	var h01 := height[_idx(x0, z0 + 1)]
 	var h11 := height[_idx(x0 + 1, z0 + 1)]
 	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz) + global_position.y
+
+
+## Height a track or tyre settles to: loose material gives way under load,
+## so it is pressed partly down into anything loose on top (up to
+## [member sink_depth] metres). Native ground is firm.
+func get_firm_height_at(world_pos: Vector3) -> float:
+	var g := _world_to_grid(world_pos)
+	var x0 := clampi(int(floor(g.x)), 0, cells - 1)
+	var z0 := clampi(int(floor(g.y)), 0, cells - 1)
+	var fx := clampf(g.x - x0, 0.0, 1.0)
+	var fz := clampf(g.y - z0, 0.0, 1.0)
+	var h00 := _firm(_idx(x0, z0))
+	var h10 := _firm(_idx(x0 + 1, z0))
+	var h01 := _firm(_idx(x0, z0 + 1))
+	var h11 := _firm(_idx(x0 + 1, z0 + 1))
+	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz) + global_position.y
+
+
+func _firm(i: int) -> float:
+	return height[i] - minf(loose[i], sink_depth) * 0.75
+
+
+## A track or tyre at [param world_pos] pressing loose material down to
+## [param target_y]: what it displaces is shoved out to either side along
+## [param side] (a horizontal unit vector), leaving a rut with raised edges.
+## Native ground is not affected. Returns the volume displaced.
+func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3) -> float:
+	var g := _world_to_grid(world_pos)
+	var r_cells := maxf(radius / cell_size, 0.75)
+	var rect := _circle_rect(g, r_cells)
+	var local_target := target_y - global_position.y
+	var mix: Array[float] = Soil.empty()
+	var total := 0.0
+	var cell_area := cell_size * cell_size
+	for z in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if Vector2(x, z).distance_to(g) >= r_cells:
+				continue
+			var i := _idx(x, z)
+			var t := minf(height[i] - local_target, loose[i])
+			if t > 1e-4:
+				total += _remove(i, t, mix).x
+	if total <= 0.0:
+		return 0.0
+	_touch(rect)
+	var off := side * (radius + cell_size * 2.0)
+	deposit(world_pos + off, radius * 0.6, total * 0.5, mix)
+	deposit(world_pos - off, radius * 0.6, total * 0.5, mix)
+	return total
 
 
 ## Removes up to [param depth] metres of material in a soft circle of
