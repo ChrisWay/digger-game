@@ -183,7 +183,16 @@ number. The excavator script has `MINI` and `LARGE` presets.
 - Every bucket uses `BucketSoil` (`scripts/vehicles/bucket_soil.gd`). The
   cutting edge carves away everything above it (`DigTerrain.carve`). While
   there is room, the soil goes into the bucket. Otherwise it heaps up in
-  front of the edge. Native ground slows the hydraulics (or bogs a loader down).
+  front of the edge.
+- **The ground resists a buried bucket** (`BucketSoil.freedom`). Every arm
+  joint, the swing and the tracks are slowed by how hard it is to push the
+  bucket through the ground in the direction that motion would move it. Teeth
+  first or mouth first, it cuts. Dragged sideways or heel first, it has to
+  shove solid ground and stalls. Resistance grows with buried depth (relative
+  to bucket size), with soil strength (`Soil.DIG_STRENGTH`: clay hardest, sand
+  softest, loose spoil weak until it is compacted, wet clay softer) and with
+  how full the bucket already is. Lifting straight up always works, slowly.
+  The numbers are guesses to tune.
 - How much a bucket holds depends on how far its mouth is tipped. Anything
   over that pours out over the lip as soil clumps (`SoilParticles`). The clumps
   fall, land, and become loose material of the same mix.
@@ -223,6 +232,7 @@ godot --headless --path . -s res://tests/test_jobs.gd
 godot --headless --path . -s res://tests/test_roller.gd
 godot --headless --path . -s res://tests/test_tipping.gd
 godot --headless --path . -s res://tests/test_native_bridge.gd
+godot --headless --path . -s res://tests/test_dig_resistance.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario

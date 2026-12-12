@@ -296,6 +296,22 @@ func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
 	return total
 
 
+## How hard the ground is to cut at [param world_pos] (relative to dry
+## undisturbed clay = 1). Above the bottom of the loose layer it is the loose
+## spoil, which gets much stronger as it is compacted (a rolled pad digs
+## almost like native ground); below it is the native material there.
+func dig_strength_at(world_pos: Vector3) -> float:
+	var g := _world_to_grid(world_pos)
+	if g.x < 0.0 or g.y < 0.0 or g.x > cells or g.y > cells:
+		return Soil.DIG_STRENGTH[Soil.CLAY]
+	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
+	var y := world_pos.y - global_position.y
+	if y > height[i] - loose[i]:
+		return lerpf(Soil.LOOSE_DIG_STRENGTH, 0.9, compaction[i])
+	var m := material_at(i, y)
+	return lerpf(Soil.DIG_STRENGTH[m], Soil.DIG_STRENGTH_WET[m], moisture)
+
+
 ## Mean compaction of loose material within [param radius] (for jobs/HUD).
 func compaction_at(world_pos: Vector3) -> float:
 	var g := _world_to_grid(world_pos)

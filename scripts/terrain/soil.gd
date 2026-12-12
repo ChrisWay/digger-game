@@ -21,6 +21,12 @@ const SOLID_REPOSE_DEG: Array[float] = [65.0, 78.0, 42.0, 55.0]
 ## turn to mud and slump, gravel drains and barely changes. GUESSES.
 const LOOSE_REPOSE_WET_DEG: Array[float] = [29.0, 27.0, 40.0, 37.0]
 const SOLID_REPOSE_WET_DEG: Array[float] = [55.0, 58.0, 62.0, 52.0]
+## How hard each undisturbed material is to cut, relative to clay (1.0).
+## Loose spoil is far weaker (see [constant LOOSE_DIG_STRENGTH]) until it is
+## compacted. Wet clay and topsoil soften. GUESSES.
+const DIG_STRENGTH: Array[float] = [0.55, 1.0, 0.45, 0.8]
+const DIG_STRENGTH_WET: Array[float] = [0.4, 0.7, 0.5, 0.8]
+const LOOSE_DIG_STRENGTH := 0.18
 ## Bulk density, tonnes per m^3 (loose). For machine loads later.
 const DENSITY: Array[float] = [1.3, 1.7, 1.6, 1.8]
 const COLOR_LOOSE: Array[Color] = [

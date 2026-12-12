@@ -208,17 +208,32 @@ func _physics_process(delta: float) -> void:
 			# Faster right track turns left. _drive flips steering when
 			# reversing (keyboard feel); tracks shouldn't, so undo that.
 			turn = (rt - lt) * 0.5 * (1.0 if drive >= 0.0 else -1.0)
-		var r := bucket_soil.resistance
 		var i_slew := Controls.axis("slew_right", "slew_left")
 		var i_boom := Controls.axis("boom_down", "boom_up")
 		var i_stick := Controls.axis("stick_in", "stick_out")
 		var i_bucket := Controls.axis("bucket_curl", "bucket_dump")
 		var i_blade := Controls.axis("blade_down", "blade_up")
 		var stops := 0
-		slew += i_slew * slew_speed_deg * delta
-		boom = _joint(boom, i_boom, boom_speed_deg * delta * r, boom_min, boom_max)
-		stick = _joint(stick, i_stick, stick_speed_deg * delta * r, stick_min, stick_max)
-		bucket = _joint(bucket, i_bucket, bucket_speed_deg * delta * r, bucket_min, bucket_max)
+		# A buried bucket slows or stalls whichever motions have to force it
+		# through the ground (see BucketSoil.freedom).
+		var bs := bucket_soil
+		var f_slew := _joint_freedom(bs, _bucket, _house.global_position, _house.global_basis.y, i_slew)
+		var f_boom := _joint_freedom(bs, _bucket, _boom.global_position, _boom.global_basis.x, i_boom)
+		var f_stick := _joint_freedom(bs, _bucket, _stick.global_position, _stick.global_basis.x, i_stick)
+		var f_bucket := _joint_freedom(bs, _bucket, _bucket.global_position, _bucket.global_basis.x, i_bucket)
+		var fwd := -global_basis.z
+		var f_drive := 1.0
+		if absf(drive) > 0.01:
+			f_drive = bs.freedom(_bucket, _terrain, fwd * signf(drive))
+		var f_turn := _joint_freedom(bs, _bucket, global_position, Vector3.UP,
+				turn * (1.0 if drive >= 0.0 else -1.0))
+		drive *= f_drive
+		turn *= f_turn
+		bs.resistance = minf(minf(minf(f_slew, f_boom), minf(f_stick, f_bucket)), minf(f_drive, f_turn))
+		slew += i_slew * slew_speed_deg * delta * f_slew
+		boom = _joint(boom, i_boom, boom_speed_deg * delta * f_boom, boom_min, boom_max)
+		stick = _joint(stick, i_stick, stick_speed_deg * delta * f_stick, stick_min, stick_max)
+		bucket = _joint(bucket, i_bucket, bucket_speed_deg * delta * f_bucket, bucket_min, bucket_max)
 		for pair in [[boom, i_boom, boom_min, boom_max], [stick, i_stick, stick_min, stick_max],
 				[bucket, i_bucket, bucket_min, bucket_max]]:
 			if (pair[1] > 0.1 and pair[0] >= pair[3]) or (pair[1] < -0.1 and pair[0] <= pair[2]):
