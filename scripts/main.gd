@@ -41,6 +41,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("recover_machine"):
 		if active.tipped_over or active.tip_angle > 0.0:
 			active.recover()
+	elif event.is_action_pressed("toggle_fullscreen"):
+		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full
+				else DisplayServer.WINDOW_MODE_FULLSCREEN)
 	elif event.is_action_pressed("toggle_help"):
 		hud.show_help = not hud.show_help
 

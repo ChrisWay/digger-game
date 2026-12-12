@@ -248,7 +248,15 @@ func _apply_joints() -> void:
 	_hoe_stick.rotation.x = deg_to_rad(stick)
 	_hoe_bucket.rotation.x = deg_to_rad(bucket)
 	for s in _stabilisers:
-		s.position.y = lerpf(0.75, 0.75 - (rear_wheel_radius + 0.35), _stab_extend)
+		# Extend until the foot pad (0.33 m below the leg's pivot) rests on
+		# the ground under it, never further than the rams reach.
+		var fully := 0.75 - (rear_wheel_radius + 0.35)
+		var down := fully
+		if _terrain and is_inside_tree():
+			var foot := s.global_position
+			var ground := to_local(Vector3(foot.x, _terrain.get_firm_height_at(foot), foot.z)).y
+			down = clampf(ground + 0.33, fully, 0.75)
+		s.position.y = lerpf(0.75, down, _stab_extend)
 	_show_load(_loader_load, loader_soil)
 	_show_load(_hoe_load, hoe_soil)
 

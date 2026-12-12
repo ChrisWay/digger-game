@@ -20,7 +20,7 @@ var _warn: Label
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
-Tab         switch machine   M next job   R rain   F5 reset site   H hide help
+Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscreen   H hide help
             Bars: bucket load, stability (Backspace rights a tipped machine)"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
