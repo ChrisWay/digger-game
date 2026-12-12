@@ -184,8 +184,8 @@ Slew        ← / →                       Stick  ↑ out / ↓ in
 Boom        I up / K down               Bucket J curl (dig) / L dump"""
 	if blade_width > 0.0:
 		t += "\nBlade       T up / G down"
-	t += "\nGamepad: left stick slew + stick, right stick boom + bucket (ISO),\n         D-pad drive"
-	return t + (", LB / RB blade" if blade_width > 0.0 else "")
+	t += "\nGamepad: left stick slew + stick, right stick boom + bucket (ISO),\n         LT / RT left / right track forward, LB / RB track back"
+	return t + (", D-pad blade" if blade_width > 0.0 else "")
 
 
 # --------------------------------------------------------------------------
@@ -199,6 +199,14 @@ func _physics_process(delta: float) -> void:
 	if can_operate():
 		drive = Controls.axis("drive_back", "drive_forward")
 		turn = Controls.axis("turn_right", "turn_left")
+		# Gamepad: one trigger per track (bumper reverses it).
+		var lt := Input.get_action_strength("track_left_forward") - Input.get_action_strength("track_left_back")
+		var rt := Input.get_action_strength("track_right_forward") - Input.get_action_strength("track_right_back")
+		if lt != 0.0 or rt != 0.0:
+			drive = (lt + rt) * 0.5
+			# Faster right track turns left. _drive flips steering when
+			# reversing (keyboard feel); tracks shouldn't, so undo that.
+			turn = (rt - lt) * 0.5 * (1.0 if drive >= 0.0 else -1.0)
 		var r := bucket_soil.resistance
 		var i_slew := Controls.axis("slew_right", "slew_left")
 		var i_boom := Controls.axis("boom_down", "boom_up")
