@@ -131,6 +131,14 @@ number. The excavator script has `MINI` and `LARGE` presets.
 - The mini digger's dozer blade carves anything above its edge and pushes it
   ahead.
 
+## Sound
+
+`scripts/audio/machine_audio.gd` synthesises the active machine's sound on
+the fly, so there are no audio files: a 4-cylinder diesel whose revs rise
+with demand, a hydraulic pump whine that follows the oil flow, a relief-valve
+squeal when a ram is held against its end stop or the bucket is fighting
+hard ground, and a rumble when soil lands.
+
 ## Tests
 
 Headless checks for the terrain (volume conservation, slope behaviour), a
@@ -164,7 +172,6 @@ tests/                   Headless tests
 
 ## Ideas for next steps
 
-- Engine and hydraulic sound that responds to load.
 - Wet soil (rain makes clay sticky and sand stand steeper) and compaction
   from tracks and wheels.
 - Physics-based machines (tipping, bucket force limits) instead of kinematic ones.

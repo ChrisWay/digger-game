@@ -144,16 +144,25 @@ func _physics_process(delta: float) -> void:
 	if controls_enabled:
 		if rear_mode:
 			var r := hoe_soil.resistance
-			slew = clampf(slew + Controls.axis("slew_right", "slew_left") * slew_speed_deg * delta, -85.0, 85.0)
-			boom = clampf(boom + Controls.axis("boom_down", "boom_up") * boom_speed_deg * delta * r, -20.0, 75.0)
-			stick = clampf(stick + Controls.axis("stick_in", "stick_out") * stick_speed_deg * delta * r, -165.0, -40.0)
-			bucket = clampf(bucket + Controls.axis("bucket_curl", "bucket_dump") * bucket_speed_deg * delta * r,
-					-170.0, 30.0)
+			var a := Controls.axis("slew_right", "slew_left")
+			var b := Controls.axis("boom_down", "boom_up")
+			var c := Controls.axis("stick_in", "stick_out")
+			var d := Controls.axis("bucket_curl", "bucket_dump")
+			slew = clampf(slew + a * slew_speed_deg * delta, -85.0, 85.0)
+			boom = clampf(boom + b * boom_speed_deg * delta * r, -20.0, 75.0)
+			stick = clampf(stick + c * stick_speed_deg * delta * r, -165.0, -40.0)
+			bucket = clampf(bucket + d * bucket_speed_deg * delta * r, -170.0, 30.0)
+			_set_hydraulics([a, b, c, d], 0, 0.0, r)
 		else:
 			throttle = Controls.axis("drive_back", "drive_forward")
 			steer_in = Controls.axis("turn_right", "turn_left")
-			lift = clampf(lift + Controls.axis("boom_down", "boom_up") * lift_speed_deg * delta, LIFT_MIN, LIFT_MAX)
-			tilt = clampf(tilt + Controls.axis("bucket_dump", "bucket_curl") * tilt_speed_deg * delta, TILT_MIN, TILT_MAX)
+			var b := Controls.axis("boom_down", "boom_up")
+			var d := Controls.axis("bucket_dump", "bucket_curl")
+			lift = clampf(lift + b * lift_speed_deg * delta, LIFT_MIN, LIFT_MAX)
+			tilt = clampf(tilt + d * tilt_speed_deg * delta, TILT_MIN, TILT_MAX)
+			_set_hydraulics([b, d], 0, absf(throttle), loader_soil.resistance)
+	else:
+		_set_hydraulics([], 0, 0.0, 1.0)
 	_drive(throttle, steer_in, delta)
 	_stab_extend = move_toward(_stab_extend, 1.0 if rear_mode else 0.0, delta * 1.5)
 	_apply_joints()

@@ -17,6 +17,7 @@ func _ready() -> void:
 		if c is Machine:
 			machines.append(c)
 			_starts.append(c.global_transform)
+	$SoilParticles.audio = $MachineAudio
 	_activate(machines[0])
 	_set_mode(OrbitCamera.Mode.FOLLOW)
 
@@ -45,6 +46,7 @@ func _activate(m: Machine) -> void:
 	for x in machines:
 		x.controls_enabled = false
 	rig.set_follow(m)
+	$MachineAudio.machine = m
 	hud.machine = m
 	_set_mode(rig.mode)
 

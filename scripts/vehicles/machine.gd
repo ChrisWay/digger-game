@@ -26,6 +26,10 @@ var _ground_y := 0.0
 var _pitch := 0.0
 var _roll := 0.0
 var _initialised := false
+## 0..1 engine demand, oil flow and end-stop pressure, for [MachineAudio].
+var engine_load := 0.0
+var hydraulic_flow := 0.0
+var relief_valve := 0.0
 var _cab_eye: Node3D
 var _cylinders: Array = []
 ## Ground contact footprint used by [method _follow_ground].
@@ -64,6 +68,18 @@ func empty_buckets() -> void:
 	var b := primary_bucket()
 	if b:
 		b.empty()
+
+
+## Updates the audio-facing state from the operator's inputs. [param joints]
+## are the arm inputs (-1..1); [param at_stop] is how many of them are pushing
+## against an end stop; [param travel] is the drive demand.
+func _set_hydraulics(joints: Array[float], at_stop: int, travel: float, resistance: float) -> void:
+	var flow := 0.0
+	for j in joints:
+		flow += absf(j)
+	hydraulic_flow = clampf(flow / 2.0, 0.0, 1.0)
+	relief_valve = clampf(at_stop + (1.0 - resistance) * 1.5, 0.0, 1.0)
+	engine_load = clampf(hydraulic_flow * 0.7 + absf(travel) * 0.6 + relief_valve * 0.5, 0.0, 1.0)
 
 
 ## Moves the machine without crossing slopes it can't climb: tries the move,

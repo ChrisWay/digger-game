@@ -20,6 +20,8 @@ var _color := PackedColorArray()
 var _mat := PackedByteArray()
 var _count := 0
 var _rng := RandomNumberGenerator.new()
+## Optional: told how much soil landed each frame (for sound).
+var audio: MachineAudio
 
 
 func _ready() -> void:
@@ -85,6 +87,7 @@ func _physics_process(delta: float) -> void:
 	var k := 0
 	var g := Vector3(0.0, -gravity, 0.0)
 	var containers := get_tree().get_nodes_in_group("soil_containers")
+	var landed := 0.0
 	while k < _count:
 		_vel[k] += g * delta
 		_pos[k] += _vel[k] * delta
@@ -96,14 +99,18 @@ func _physics_process(delta: float) -> void:
 					break
 		var ground := _terrain.get_height_at(_pos[k])
 		if caught:
+			landed += _vol[k]
 			_remove(k)
 			continue
 		if _pos[k].y <= ground:
 			var r := pow(_vol[k], 1.0 / 3.0) * 1.5
 			_terrain.deposit(_pos[k], maxf(r, _terrain.cell_size), _vol[k], Soil.pure(_mat[k]))
+			landed += _vol[k]
 			_remove(k)
 			continue
 		k += 1
+	if audio and landed > 0.0:
+		audio.soil_landed(landed)
 	_update_visuals()
 
 
