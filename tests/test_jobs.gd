@@ -1,0 +1,92 @@
+extends SceneTree
+## Headless checks that each site job measures progress from the terrain and
+## completes when the work is done.
+## Run:  godot --headless --path . -s res://tests/test_jobs.gd
+
+var main: Node
+var f := 0
+var failures := 0
+
+
+func _initialize() -> void:
+	main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+
+
+func check(cond: bool, msg: String) -> void:
+	print("  ok   " if cond else "  FAIL ", msg)
+	if not cond:
+		failures += 1
+
+
+func _physics_process(_dt: float) -> bool:
+	f += 1
+	if f < 3:
+		return false
+	var t: DigTerrain = main.get_node("Terrain")
+	var board = main.get_node("JobBoard")
+	# 1. Footings: carve the pit with a "perfect" operator.
+	print("dig the footings")
+	board._select(0)
+	var job: FoundationJob = board.jobs[0]
+	job._check_timer = 0.0
+	job._physics_process(0.016)
+	check(job.progress < 0.05, "starts at %d%%" % roundi(job.progress * 100))
+	for i in job._cells:
+		var target := t.orig[i] - job.depth - 0.02
+		if t.height[i] > target:
+			t._remove(i, t.height[i] - target, [])
+	job._check_timer = 0.0
+	job._physics_process(0.016)
+	check(job.done, "complete once the pit is at depth (%d%%)" % roundi(job.progress * 100))
+
+	print("move the sand")
+	board._select(1)
+	var sj: StockpileJob = board.jobs[1]
+	var lv: Array[float] = t.loose_volumes()
+	check(lv[Soil.SAND] >= sj.volume, "sand delivery tipped (%.1f m3)" % lv[Soil.SAND])
+	sj._check_timer = 0.0
+	sj._physics_process(0.016)
+	check(sj.progress < 0.05, "bay starts empty")
+	t.deposit(sj.global_position, 1.0, sj.volume + 0.5, Soil.pure(Soil.SAND))
+	t.settle_fully()
+	sj._check_timer = 0.0
+	sj._physics_process(0.016)
+	check(sj.done, "complete with %.1f m3 in the bay" % sj._have)
+
+	print("level the pad")
+	board._select(2)
+	var lj: LevelJob = board.jobs[2]
+	lj._check_timer = 0.0
+	lj._physics_process(0.016)
+	var start_p := lj.progress
+	for i in lj._cells:
+		t.height[i] = lj.target_level
+	lj._check_timer = 0.0
+	lj._physics_process(0.016)
+	check(start_p < 0.9, "natural ground isn't level (%d%%)" % roundi(start_p * 100))
+	check(lj.done, "complete once graded")
+
+	print("load the trucks")
+	board._select(3)
+	var tj: TruckJob = board.jobs[3]
+	var truck: DumpTruck = main.get_node("DumpTruck")
+	var inside := truck.global_transform * (truck._body_origin + Vector3(0, 0.02, 0))
+	var outside := inside + Vector3(0, 0, 6)
+	check(not truck.try_catch(outside, 0.01, Soil.CLAY), "soil beside the truck isn't caught")
+	for load in 3:
+		var n := 0
+		while truck.state == DumpTruck.State.WAITING and n < 1000:
+			truck.try_catch(inside, 0.05, Soil.CLAY)
+			n += 1
+		# Fast-forward the truck's trip.
+		for s in 200:
+			truck._physics_process(0.1)
+	tj._check_timer = 0.0
+	tj._physics_process(0.016)
+	check(truck.loads_delivered == 3, "%d loads delivered" % truck.loads_delivered)
+	check(tj.done, "job complete")
+	if failures == 0:
+		print("ALL TESTS PASSED")
+	quit(1 if failures > 0 else 0)
+	return true

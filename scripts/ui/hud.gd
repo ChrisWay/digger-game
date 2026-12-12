@@ -17,7 +17,7 @@ var _bar: ColorRect
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
-Tab         switch machine   F5 reset site   H hide help"""
+Tab         switch machine   M next job   F5 reset site   H hide help"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
 C cycle camera   F5 reset   H hide help"""

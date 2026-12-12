@@ -28,6 +28,7 @@ const BINDINGS := {
 	"camera_cycle": [[KEY_C], [JOY_BUTTON_BACK], []],
 	"switch_machine": [[KEY_TAB], [JOY_BUTTON_Y], []],
 	"swap_seat": [[KEY_V], [JOY_BUTTON_X], []],
+	"next_job": [[KEY_M], [JOY_BUTTON_START], []],
 	"reset_terrain": [[KEY_F5], [], []],
 	"toggle_help": [[KEY_H], [], []],
 }

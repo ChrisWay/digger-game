@@ -5,6 +5,7 @@ extends Node3D
 @onready var rig: OrbitCamera = $CameraRig
 @onready var tool: DigTool = $DigTool
 @onready var hud = $HUD
+@onready var job_board = $JobBoard
 
 var machines: Array[Machine] = []
 var active: Machine
@@ -34,6 +35,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		for k in machines.size():
 			machines[k].empty_buckets()
 			machines[k].teleport(_starts[k].origin, _starts[k].basis.get_euler().y)
+		job_board.reset_all()
 	elif event.is_action_pressed("toggle_help"):
 		hud.show_help = not hud.show_help
 

@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=20 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="0_main"]
 [ext_resource type="Script" path="res://scripts/terrain/dig_terrain.gd" id="1_terrain"]
@@ -8,6 +8,12 @@
 [ext_resource type="Script" path="res://scripts/vehicles/excavator.gd" id="5_excavator"]
 [ext_resource type="Script" path="res://scripts/terrain/soil_particles.gd" id="6_particles"]
 [ext_resource type="Script" path="res://scripts/vehicles/backhoe_loader.gd" id="7_backhoe"]
+[ext_resource type="Script" path="res://scripts/vehicles/dump_truck.gd" id="8_truck"]
+[ext_resource type="Script" path="res://scripts/jobs/foundation_job.gd" id="9_foundation"]
+[ext_resource type="Script" path="res://scripts/jobs/stockpile_job.gd" id="10_stockpile"]
+[ext_resource type="Script" path="res://scripts/jobs/level_job.gd" id="11_level"]
+[ext_resource type="Script" path="res://scripts/jobs/truck_job.gd" id="12_truckjob"]
+[ext_resource type="Script" path="res://scripts/jobs/job_board.gd" id="13_board"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.82, 1)
@@ -67,6 +73,39 @@ terrain_path = NodePath("../../Terrain")
 particles_path = NodePath("../../SoilParticles")
 preset = 2
 
+[node name="DumpTruck" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 17, 0, 2)
+script = ExtResource("8_truck")
+terrain_path = NodePath("../Terrain")
+yaw_deg = -90.0
+
+[node name="Jobs" type="Node3D" parent="."]
+
+[node name="Foundation" type="Node3D" parent="Jobs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 0, -6.5)
+script = ExtResource("9_foundation")
+title = "Dig the footings"
+brief = "Mini digger: dig the pegged-out pit 4 m × 3 m down to 1 m below the original ground. Don't go more than 25 cm too deep."
+
+[node name="SandBay" type="Node3D" parent="Jobs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -17, 0, -8)
+script = ExtResource("10_stockpile")
+title = "Move the sand"
+brief = "Backhoe loader: a sand delivery has been tipped by the marker post. Shift 8 m³ of it into the roped-off bay."
+heap_offset = Vector3(9, 0, 7)
+
+[node name="Pad" type="Node3D" parent="Jobs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 9)
+script = ExtResource("11_level")
+title = "Level the pad"
+brief = "Mini digger blade: grade the 6 m × 6 m pad flat to the red laser level, within ±6 cm."
+
+[node name="LoadTrucks" type="Node3D" parent="Jobs"]
+script = ExtResource("12_truckjob")
+title = "Load the trucks"
+brief = "20 t excavator: fill three tipper trucks (4 m³ each). Dig next to the truck, swing over the body and dump."
+truck_path = NodePath("../../DumpTruck")
+
 [node name="CameraRig" type="Node3D" parent="."]
 script = ExtResource("2_camera")
 terrain_path = NodePath("../Terrain")
@@ -80,4 +119,9 @@ camera_rig_path = NodePath("../CameraRig")
 [node name="HUD" type="CanvasLayer" parent="."]
 script = ExtResource("4_hud")
 dig_tool_path = NodePath("../DigTool")
+terrain_path = NodePath("../Terrain")
+
+[node name="JobBoard" type="CanvasLayer" parent="."]
+script = ExtResource("13_board")
+jobs_path = NodePath("../Jobs")
 terrain_path = NodePath("../Terrain")

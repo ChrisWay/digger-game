@@ -20,6 +20,20 @@ Playable prototype on a 64 m site with three machines (press `Tab` to switch):
 Dig, dump spoil, build piles and push soil around. Every litre is accounted
 for: what a bucket scoops is what it pours out.
 
+### Jobs
+
+The panel at the top right shows the current job. Press `M` for the next one.
+Progress is measured from the ground itself:
+
+1. **Dig the footings**: a pegged-out 4 m × 3 m pit, 1 m deep (mini digger).
+   Over-digging is flagged.
+2. **Move the sand**: shift 8 m³ of delivered sand into a roped-off bay
+   (backhoe loader).
+3. **Level the pad**: grade 6 m × 6 m to a laser level within ±6 cm (blade).
+4. **Load the trucks**: fill three 4 m³ tippers (20 t excavator). Soil that
+   falls into the body is caught. A full truck drives off, and the next one
+   reverses in.
+
 ## Running
 
 1. Install Godot 4.3+ (standard build, not .NET) from https://godotengine.org/download
@@ -42,6 +56,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Dozer blade up / down | `T` / `G` | RB / LB |
 | Switch machine | `Tab` | Y |
 | Backhoe loader: swivel seat (loader / backhoe) | `V` | X |
+| Next job | `M` | Start |
 | Cycle camera (follow, cab, free) | `C` | Back |
 | Look / orbit | Middle mouse drag | |
 | Zoom | Mouse wheel | |
@@ -118,12 +133,13 @@ number. The excavator script has `MINI` and `LARGE` presets.
 
 ## Tests
 
-Headless checks for the terrain (volume conservation, slope behaviour) and a
-full scripted dig cycle on the digger:
+Headless checks for the terrain (volume conservation, slope behaviour), a
+full scripted dig cycle on the digger, and the jobs:
 
 ```sh
 godot --headless --path . -s res://tests/test_terrain.gd
 godot --headless --path . -s res://tests/test_excavator.gd
+godot --headless --path . -s res://tests/test_jobs.gd
 ```
 
 Each prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
@@ -137,14 +153,20 @@ scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
 scripts/main.gd          Active machine, camera modes, resets
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
 scripts/terrain/         Deformable terrain and soil clumps in flight
-scripts/vehicles/        Machine base, excavator, backhoe loader, bucket soil handling
+scripts/vehicles/        Machine base, excavator, backhoe loader, dump truck, bucket soil handling
+shaders/                 Terrain surface shader
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
+scripts/jobs/            Site jobs and the job panel
 scripts/ui/              HUD and help
 tests/                   Headless tests
 ```
 
 ## Ideas for next steps
 
-- A larger world with terrain streaming, and a GPU (compute shader) version of
+- Engine and hydraulic sound that responds to load.
+- Wet soil (rain makes clay sticky and sand stand steeper) and compaction
+  from tracks and wheels.
+- Physics-based machines (tipping, bucket force limits) instead of kinematic ones.
+- A larger world with terrain streaming, and a GPU (compute shader) or C# version of
   the settling pass if the GDScript one becomes a bottleneck.
