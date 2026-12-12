@@ -96,6 +96,7 @@ func _ready() -> void:
 	hoe_soil.lip_local = Vector3(0.0, -0.1, -hoe_bucket_length * 0.85)
 	hoe_soil.breakout_rate = 0.25
 	_build_rig()
+	Machine.merge_static_meshes(self)
 	_apply_joints()
 	_follow_ground(1.0)
 	_initialised = true
@@ -411,6 +412,7 @@ func _make_load(parent: Node3D, pos: Vector3, size: Vector3) -> MeshInstance3D:
 	mi.mesh = sm
 	var m := _mat(Color(0.5, 0.37, 0.24), 0.0, 1.0)
 	mi.material_override = m
+	mi.set_meta("keep", true)
 	var inner := Node3D.new()
 	inner.scale = size
 	holder.add_child(inner)

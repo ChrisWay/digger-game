@@ -25,6 +25,7 @@ var audio: MachineAudio
 
 
 func _ready() -> void:
+	add_to_group("soil_particles")
 	_terrain = get_node(terrain_path) as DigTerrain
 	var mesh := SphereMesh.new()
 	mesh.radius = 0.5

@@ -69,6 +69,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Right a tipped machine | `Backspace` | |
 | Reset the site | `F5` | |
 | Fullscreen on / off (or drag the window edges to resize) | `F11` | |
+| Timing overlay (where the frame time goes) | `F3` | |
 | Hide help | `H` | |
 
 In **free camera** mode the machine is parked and a debug terrain brush is
@@ -139,9 +140,11 @@ wrapped by `SettleSolver.cs`). Each frame `DigTerrain` cuts a window out of
 its arrays around the region that is still moving, the solver runs the passes,
 and the changed part is copied back. The algorithm and arithmetic are the same
 as the GDScript `_settle_step`, so the piles come out identical. It's about 16×
-faster, so the terrain uses **finer cells**: with `fine_cells` (on in the main
-scene) the cells are 6.25 cm instead of 12.5 cm, four times the columns, for
-crisper piles, ruts and trench walls. The starting landscape is also generated
+faster. It can also run the terrain with **finer cells**: tick `fine_cells` on
+the `Terrain` node for 6.25 cm cells instead of 12.5 cm (four times the
+columns) for crisper piles, ruts and trench walls. It is off by default: digging,
+meshing and drawing four times the columns is still too heavy for a smooth
+frame rate. The starting landscape is also generated
 in C#. On the standard build none of this is loaded, and everything runs in
 GDScript at 12.5 cm.
 
@@ -157,6 +160,12 @@ hills, plus a site fence with a gate and a stone road on the east side for the
 tipper trucks. On site there's a welfare cabin by the gate, plus 14 m³ gravel
 and sand stockpiles. The stockpiles are real loose material you can load, and
 they are tipped again after a reset. None of the scenery is deformable.
+
+Each frame, settling (GDScript) and chunk rebuilds get a time budget
+(`settle_budget_ms`, `mesh_budget_ms`, 4 ms each). A big slump then takes a
+moment longer instead of dropping the frame rate, and dirty chunks nearest the
+camera are rebuilt first. Distant chunks don't cast shadows, and each machine's static parts are merged into one mesh per material when it is built, so a machine costs a few draw calls instead of dozens. Press `F3` for a
+timing overlay.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
 

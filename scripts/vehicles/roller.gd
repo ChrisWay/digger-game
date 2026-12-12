@@ -49,6 +49,7 @@ func _ready() -> void:
 	operating_mass = 7000.0
 	compaction_per_pass = static_compaction
 	_build_rig()
+	Machine.merge_static_meshes(self)
 	_follow_ground(1.0)
 	_initialised = true
 

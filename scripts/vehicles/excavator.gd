@@ -84,6 +84,7 @@ func _ready() -> void:
 	bucket_soil.lip_local = Vector3(0.0, -0.08, -bucket_length * 0.85)
 	bucket_soil.breakout_rate = breakout_rate
 	_build_rig()
+	Machine.merge_static_meshes(self)
 	_apply_joints()
 	_follow_ground(1.0)
 	_initialised = true
@@ -318,12 +319,14 @@ func _build_rig() -> void:
 			_cyl(_undercarriage, r, track_width, Vector3(x, r, end * (track_length * 0.5 - r)), rubber)
 			var hub := _cyl(_undercarriage, r * 0.6, track_width + 0.02,
 					Vector3(x, r, end * (track_length * 0.5 - r)), steel)
+			hub.set_meta("keep", true)
 			_track_wheels.append(hub)
 		_box(_undercarriage, Vector3(track_width * 0.6, track_height * 0.55, track_length - 2.0 * r),
 				Vector3(x, r, 0.0), dark)
 		for k in 3:
 			var z := (k - 1) * (track_length - 2.0 * r) / 3.0
 			var roller := _cyl(_undercarriage, 0.06 * u, track_width * 0.7, Vector3(x, 0.09 * u, z), steel)
+			roller.set_meta("keep", true)
 			_track_wheels.append(roller)
 	_box(_undercarriage, Vector3(track_gauge - track_width, 0.22 * u, track_length * 0.55),
 			Vector3(0.0, track_height * 0.55, 0.0), dark)
@@ -483,6 +486,7 @@ func _build_bucket_mesh(parent: Node3D, mat: Material, edge_mat: Material, u: fl
 	_load_mesh.mesh = lm
 	var soil := _mat(Color(0.5, 0.37, 0.24), 0.0, 1.0)
 	_load_mesh.material_override = soil
+	_load_mesh.set_meta("keep", true)
 	var holder := Node3D.new()
 	holder.position = Vector3(0.0, bucket_length * 0.28, -bucket_length * 0.5)
 	parent.add_child(holder)
