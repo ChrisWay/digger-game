@@ -39,7 +39,9 @@ Progress is measured from the ground itself:
 
 ## Running
 
-1. Install Godot 4.3+ (standard build, not .NET) from https://godotengine.org/download
+1. Install Godot 4.3+ from https://godotengine.org/download. The standard build
+   works. The .NET build adds a faster settling solver and finer ground (see
+   "C# settling" below).
 2. Open Godot, choose **Import**, and pick this folder's `project.godot`.
 3. Press **F5** (Run Project).
 
@@ -129,6 +131,23 @@ are rebuilt. Chunks further from the camera are drawn at 1/2, 1/4 or 1/8 detail,
 with skirts hiding the seams. Each chunk has its own `HeightMapShape3D` for
 collision, so digging only updates a small shape.
 
+### C# settling (optional)
+
+On a **.NET build of Godot**, settling runs in C# (`scripts/terrain/SettleCore.cs`,
+wrapped by `SettleSolver.cs`). Each frame `DigTerrain` cuts a window out of
+its arrays around the region that is still moving, the solver runs the passes,
+and the changed part is copied back. The algorithm and arithmetic are the same
+as the GDScript `_settle_step`, so the piles come out identical. It's about 16×
+faster, so the terrain uses **finer cells**: with `fine_cells` (on in the main
+scene) the cells are 6.25 cm instead of 12.5 cm, four times the columns, for
+crisper piles, ruts and trench walls. The starting landscape is also generated
+in C#. On the standard build none of this is loaded, and everything runs in
+GDScript at 12.5 cm.
+
+To use it, open the project in Godot .NET (with the .NET 8 SDK installed) and
+press Run. Godot builds `DiggerGame.csproj` the first time. To switch the finer
+cells off, untick **Fine Cells** on the `Terrain` node.
+
 ### Around the site
 
 `scripts/world/scenery.gd` builds what's beyond the diggable area: the
@@ -192,6 +211,16 @@ godot --headless --path . -s res://tests/test_excavator.gd
 godot --headless --path . -s res://tests/test_jobs.gd
 godot --headless --path . -s res://tests/test_roller.gd
 godot --headless --path . -s res://tests/test_tipping.gd
+godot --headless --path . -s res://tests/test_native_bridge.gd
+```
+
+The C# solver has plain .NET tests (no Godot needed). They replay a scenario
+recorded with the GDScript solver and check the C# one matches it, on the
+whole grid and through moving windows:
+
+```sh
+godot --headless --path . -s res://tests/make_settle_fixture.gd -- /tmp/settle_fixture.bin
+dotnet run --project tests/csharp -c Release -- /tmp/settle_fixture.bin
 ```
 
 Each prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
@@ -204,7 +233,7 @@ project.godot            Godot project settings
 scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
 scripts/main.gd          Active machine, camera modes, resets
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
-scripts/terrain/         Deformable terrain and soil clumps in flight
+scripts/terrain/         Deformable terrain, soil clumps in flight, C# settling solver (optional)
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
 shaders/                 Terrain surface shader
 scripts/camera/          Follow / cab / free camera
@@ -213,7 +242,7 @@ scripts/jobs/            Site jobs and the job panel
 scripts/world/           Weather (rain, wetness)
 scripts/audio/           Procedural machine sound
 scripts/ui/              HUD and help
-tests/                   Headless tests
+tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
 ```
 
 ## Ideas for next steps

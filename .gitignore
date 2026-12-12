@@ -7,3 +7,8 @@ export_presets.cfg
 .DS_Store
 Thumbs.db
 *.tmp
+
+# .NET build output
+.mono/
+bin/
+obj/

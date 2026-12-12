@@ -62,6 +62,10 @@ signal terrain_changed
 @export var noise_seed: int = 1337
 ## Gentle large-scale relief across the site (m); the small bumps are 1.2 m.
 @export var relief_height: float = 2.0
+## On a .NET build of Godot (where the C# settling solver runs), use cells
+## half the size: four times the columns for finer piles and trench walls.
+## Ignored on the standard build.
+@export var fine_cells: bool = false
 ## Camera distances (m) beyond which chunks drop to 1/2, 1/4 and 1/8 detail.
 @export var lod_distances := PackedFloat32Array([24.0, 48.0, 96.0])
 @export var terrain_material: Material
@@ -93,6 +97,8 @@ var _body: StaticBody3D
 var _lod_timer := 0.0
 var _noise: FastNoiseLite
 var _relief: FastNoiseLite
+## C# settling solver (SettleSolver.cs) when running on a .NET build, else null.
+var _solver: Object = null
 
 const LOD_STEPS := [1, 2, 4, 8]
 ## Chunk rebuilds allowed per frame for detail changes (dirty chunks always
@@ -103,6 +109,10 @@ const LOD_REBUILDS_PER_FRAME := 12
 func _ready() -> void:
 	assert(cells % chunk_cells == 0, "chunk_cells must divide cells")
 	assert(chunk_cells % 8 == 0, "chunk_cells must be a multiple of 8 (detail levels)")
+	_solver = _make_solver()
+	if _solver and fine_cells:
+		cells *= 2
+		cell_size *= 0.5
 	verts_per_side = cells + 1
 	_update_repose()
 	_generate_initial()
@@ -118,6 +128,24 @@ func _update_repose() -> void:
 		_tan_loose[m] = tan(deg_to_rad(Soil.loose_repose(m, moisture) * repose_scale))
 		_tan_solid[m] = tan(deg_to_rad(Soil.solid_repose(m, moisture)))
 		_tan_solid_min = minf(_tan_solid_min, _tan_solid[m])
+	if _solver:
+		_solver.Configure(PackedFloat32Array(_tan_loose), PackedFloat32Array(_tan_solid), compacted_strength,
+				floor_height, settle_epsilon, cell_size, topsoil_depth, gravel_depth, sand_top, sand_bottom, cells)
+
+
+## Loads the C# settling solver if this is a .NET build of Godot.
+func _make_solver() -> Object:
+	if not ClassDB.class_exists("CSharpScript"):
+		return null
+	var script = load("res://scripts/terrain/SettleSolver.cs")
+	if script == null or not script.can_instantiate():
+		return null
+	return script.new()
+
+
+## True when settling runs in C# (see SettleSolver.cs).
+func uses_native_solver() -> bool:
+	return _solver != null
 
 
 ## Native (undisturbed) material at height [param y] (terrain-local) in
@@ -423,8 +451,11 @@ func _update_cell_tan(i: int) -> void:
 func settle_fully(max_iterations: int = 10000) -> int:
 	var n := 0
 	while _active.has_area() and n < max_iterations:
-		_settle_step()
-		n += 1
+		if _solver:
+			n += maxi(_settle_native(mini(64, max_iterations - n)), 1)
+		else:
+			_settle_step()
+			n += 1
 	_flush_dirty()
 	return n
 
@@ -448,6 +479,11 @@ func reset_terrain() -> void:
 func _physics_process(_delta: float) -> void:
 	# Big regions (e.g. the whole worked area after rain) get fewer passes
 	# per frame so the frame rate holds; they still settle over a few seconds.
+	if _solver:
+		if _active.has_area():
+			_settle_native(settle_iterations_per_frame)
+		_flush_dirty()
+		return
 	var area := _active.get_area()
 	var passes := settle_iterations_per_frame if area < 20000 else maxi(1, 60000 / maxi(area, 1))
 	for _n in passes:
@@ -546,6 +582,59 @@ func _settle_step() -> void:
 	_active = _clip(changed.grow(1))
 
 
+## Runs up to [param max_passes] settling passes in C#: cuts a window of the
+## arrays around the active region, lets the solver work on it, and copies
+## back the part that changed. Returns the passes done.
+func _settle_native(max_passes: int) -> int:
+	var win := _clip(_active.grow(24))
+	var n := verts_per_side
+	var w := win.size.x
+	var h_w := PackedFloat32Array()
+	var l_w := PackedFloat32Array()
+	var m_w := PackedFloat32Array()
+	var c_w := PackedFloat32Array()
+	var t_w := PackedFloat32Array()
+	var g_w := PackedByteArray()
+	var o_w := PackedFloat32Array()
+	var s_w := PackedByteArray()
+	for z in range(win.position.y, win.end.y):
+		var a := z * n + win.position.x
+		var b := a + w
+		h_w.append_array(height.slice(a, b))
+		l_w.append_array(loose.slice(a, b))
+		m_w.append_array(loose_mat.slice(a * 4, b * 4))
+		c_w.append_array(compaction.slice(a, b))
+		t_w.append_array(_tan_cell.slice(a, b))
+		g_w.append_array(grass.slice(a, b))
+		o_w.append_array(orig.slice(a, b))
+		s_w.append_array(sand_mask.slice(a, b))
+	var r: Array = _solver.Run(win, _active, max_passes, h_w, l_w, m_w, c_w, t_w, g_w, o_w, s_w)
+	var dirty: Rect2i = r[7]
+	if dirty.has_area():
+		h_w = r[0]
+		l_w = r[1]
+		m_w = r[2]
+		c_w = r[3]
+		t_w = r[4]
+		g_w = r[5]
+		for z in range(dirty.position.y, dirty.end.y):
+			var wi := (z - win.position.y) * w + (dirty.position.x - win.position.x)
+			var i := z * n + dirty.position.x
+			for x in dirty.size.x:
+				height[i] = h_w[wi]
+				loose[i] = l_w[wi]
+				compaction[i] = c_w[wi]
+				_tan_cell[i] = t_w[wi]
+				grass[i] = g_w[wi]
+				for q in 4:
+					loose_mat[i * 4 + q] = m_w[wi * 4 + q]
+				i += 1
+				wi += 1
+		_mark_dirty(dirty)
+	_active = r[6]
+	return r[8]
+
+
 ## Re-evaluates slopes everywhere the ground has been worked, after the
 ## repose angles change with moisture. Untouched natural ground is gentle
 ## enough to be stable at any moisture.
@@ -595,6 +684,15 @@ func _generate_initial() -> void:
 	_tan_cell.resize(n * n)
 	if _tan_loose.is_empty():
 		_update_repose()
+	loose.fill(0.0)
+	grass.fill(1)
+	_tan_cell.fill(_tan_loose[Soil.TOPSOIL])
+	if _solver:
+		var r: Array = _solver.Generate(cells, cell_size, noise_seed, relief_height)
+		height = r[0]
+		sand_mask = r[1]
+		orig = height.duplicate()
+		return
 	_make_noise()
 	var sand_noise := FastNoiseLite.new()
 	sand_noise.seed = noise_seed + 7
@@ -605,13 +703,12 @@ func _generate_initial() -> void:
 			var wx := (x - cells * 0.5) * cell_size
 			var wz := (z - cells * 0.5) * cell_size
 			height[i] = natural_height(wx, wz)
-			orig[i] = height[i]
-			loose[i] = 0.0
-			grass[i] = 1
 			sand_mask[i] = 1 if sand_noise.get_noise_2d(wx, wz) > 0.15 else 0
-			_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
+	orig = height.duplicate()
 
 
+## Keep in step with SettleSolver.Generate() (C#), which builds the same
+## landscape faster on .NET builds.
 func _make_noise() -> void:
 	if _noise:
 		return

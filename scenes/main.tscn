@@ -53,6 +53,7 @@ directional_shadow_max_distance = 80.0
 [node name="Terrain" type="Node3D" parent="."]
 script = ExtResource("1_terrain")
 cells = 1024
+fine_cells = true
 
 [node name="Scenery" type="Node3D" parent="."]
 script = ExtResource("18_scenery")

@@ -1,0 +1,15 @@
+<Project Sdk="Godot.NET.Sdk/4.3.0">
+  <!-- Optional C# part of the project: the native-speed settling solver
+       (scripts/terrain/SettleSolver.cs). Only built by .NET builds of Godot;
+       the standard build ignores this file and uses the GDScript solver. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>DiggerGame</RootNamespace>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Plain .NET unit tests have their own project. -->
+    <Compile Remove="tests/**" />
+  </ItemGroup>
+</Project>
