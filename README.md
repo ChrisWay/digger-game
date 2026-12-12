@@ -214,7 +214,10 @@ number. The excavator script has `MINI` and `LARGE` presets.
   over that pours out over the lip as soil clumps (`SoilParticles`). The clumps
   fall, land, and become loose material of the same mix.
 - The mini digger's dozer blade carves anything above its edge and pushes it
-  ahead.
+  ahead. It resists like a bucket does (`Excavator._blade_freedom`): the
+  deeper its edge is below the ground ahead and the stronger that ground, the
+  more it slows driving, turning and lowering the blade. With the blade fully
+  down in native ground the machine barely creeps. Raising it is always free.
 - **Machines can tip over.** Each machine shares its operating mass between
   its parts (undercarriage, house and counterweight, boom, stick, bucket, plus
   whatever soil is in the bucket). The centre of mass is projected along

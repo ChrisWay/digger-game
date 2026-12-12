@@ -64,6 +64,23 @@ func _hold(action: String, prop: String, key: String) -> bool:
 	return true
 
 
+## Drives with [param action] held for FRAMES frames; stores the distance.
+func _hold_drive(action: String, key: String) -> void:
+	pf += 1
+	if pf == 1:
+		results[key + "_from"] = d.global_position
+		d.controls_enabled = true
+		Input.action_press(action)
+		return
+	if pf <= FRAMES:
+		return
+	Input.action_release(action)
+	d.controls_enabled = false
+	results[key] = d.global_position.distance_to(results[key + "_from"])
+	pf = 0
+	phase += 1
+
+
 func _physics_process(_dt: float) -> bool:
 	f += 1
 	if f == 2:
@@ -122,6 +139,19 @@ func _physics_process(_dt: float) -> bool:
 		9:
 			_hold("slew_left", "slew", "slew_loose")
 		10:
+			# Dozer blade: arm up out of the way, reverse over untouched
+			# ground with the blade raised, then fully down.
+			_pose(40.0, -75.0, -20.0, 0.0)
+			d.blade_height = 0.3
+			phase += 1
+		11:
+			_hold_drive("drive_back", "blade_up_dist")
+		12:
+			d.blade_height = -0.25
+			phase += 1
+		13:
+			_hold_drive("drive_back", "blade_down_dist")
+		14:
 			print("dig resistance")
 			print("  (bucket edge buried %.2f m)" % results.start_depth)
 			check(results.start_depth > 0.15, "bucket starts buried in native ground")
@@ -139,6 +169,10 @@ func _physics_process(_dt: float) -> bool:
 			check(results.loose_depth > 0.15, "bucket buried %.2f m in loose spoil" % results.loose_depth)
 			check(results.slew_loose > results.slew_native * 3.0,
 					"loose spoil gives way more easily (%.1f vs %.1f deg/s)" % [results.slew_loose, results.slew_native])
+			check(results.blade_up_dist > 0.3, "drives freely with the blade up (%.2f m)" % results.blade_up_dist)
+			check(results.blade_down_dist < results.blade_up_dist * 0.2,
+					"blade fully down in native ground holds the machine back (%.2f m vs %.2f m)"
+					% [results.blade_down_dist, results.blade_up_dist])
 			if failures == 0:
 				print("ALL TESTS PASSED")
 			quit(1 if failures > 0 else 0)
