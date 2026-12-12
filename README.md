@@ -163,8 +163,9 @@ they are tipped again after a reset. None of the scenery is deformable.
 
 Each frame, settling (GDScript) and chunk rebuilds get a time budget
 (`settle_budget_ms`, `mesh_budget_ms`, 4 ms each). A big slump then takes a
-moment longer instead of dropping the frame rate, and dirty chunks nearest the
-camera are rebuilt first. Distant chunks don't cast shadows, and each machine's static parts are merged into one mesh per material when it is built, so a machine costs a few draw calls instead of dozens. Press `F3` for a
+moment longer instead of dropping the frame rate. Each edit queues only the
+chunks it touched, and the chunk that has waited longest is rebuilt first
+(nearest the camera breaks ties), so no edit waits more than a frame or two. Distant chunks don't cast shadows, and each machine's static parts are merged into one mesh per material when it is built, so a machine costs a few draw calls instead of dozens. Press `F3` for a
 timing overlay.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.

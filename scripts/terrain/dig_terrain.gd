@@ -94,7 +94,6 @@ var _tan_solid_min := 0.0
 var _applied_moisture := 0.0
 var _disturbed := Rect2i()  ## everything touched since the last reset
 var _active := Rect2i()        ## region still settling (empty = at rest)
-var _dirty := Rect2i()         ## region whose mesh/collision needs rebuilding
 var _chunks: Array[MeshInstance3D] = []
 var _chunk_lod := PackedInt32Array()     ## detail level each chunk is built at
 var _lod_indices: Array[PackedInt32Array] = []
@@ -110,7 +109,9 @@ var stats_settle_ms := 0.0
 var stats_mesh_ms := 0.0
 var stats_passes := 0
 var stats_chunks := 0
-var _pending := {}  ## chunk index -> true: dirty chunks not rebuilt yet
+var stats_wait := 0  ## frames the oldest waiting chunk has been queued
+var _pending := {}  ## chunk index -> frame it was first marked dirty
+var _frame := 0
 
 const LOD_STEPS := [1, 2, 4, 8]
 ## Chunk rebuilds allowed per frame for detail changes (dirty chunks always
@@ -520,6 +521,10 @@ func _physics_process(_delta: float) -> void:
 	stats_mesh_ms = lerpf(stats_mesh_ms, (t2 - t1) / 1000.0, 0.1)
 	stats_passes = passes
 	stats_chunks = chunks
+	var oldest := _frame
+	for c in _pending:
+		oldest = mini(oldest, _pending[c])
+	stats_wait = _frame - oldest
 
 
 func _process(delta: float) -> void:
@@ -702,8 +707,25 @@ func _touch(rect: Rect2i) -> void:
 	terrain_changed.emit()
 
 
+## Queues the chunks covering [param rect] (in vertices) for a rebuild. Each
+## edit marks only its own chunks, so a blade in front of the machine and a
+## bucket behind it don't drag in every chunk between them. A chunk keeps the
+## frame it was first queued, so the oldest is always rebuilt first.
 func _mark_dirty(rect: Rect2i) -> void:
-	_dirty = rect if not _dirty.has_area() else _dirty.merge(rect)
+	if not rect.has_area():
+		return
+	var cpc := cells / chunk_cells
+	# Normals depend on neighbours, so widen by one when picking chunks.
+	var r := rect.grow(1)
+	var c0x := clampi(r.position.x / chunk_cells, 0, cpc - 1)
+	var c0z := clampi(r.position.y / chunk_cells, 0, cpc - 1)
+	var c1x := clampi((r.end.x - 1) / chunk_cells, 0, cpc - 1)
+	var c1z := clampi((r.end.y - 1) / chunk_cells, 0, cpc - 1)
+	for cz in range(c0z, c1z + 1):
+		for cx in range(c0x, c1x + 1):
+			var c := cz * cpc + cx
+			if not _pending.has(c):
+				_pending[c] = _frame
 
 
 # --------------------------------------------------------------------------
@@ -880,7 +902,7 @@ func _update_lods() -> void:
 
 
 func _rebuild_all() -> void:
-	_dirty = Rect2i(0, 0, verts_per_side, verts_per_side)
+	_mark_dirty(Rect2i(0, 0, verts_per_side, verts_per_side))
 	_flush_dirty()
 
 
@@ -889,34 +911,26 @@ func _rebuild_all() -> void:
 ## over when the time is up are done on later frames. Returns how many were
 ## rebuilt.
 func _flush_dirty(budget_ms: float = -1.0) -> int:
-	if _dirty.has_area():
-		var cpc := cells / chunk_cells
-		# Normals depend on neighbours, so widen by one when picking chunks.
-		var r := _dirty.grow(1)
-		var c0x := clampi(r.position.x / chunk_cells, 0, cpc - 1)
-		var c0z := clampi(r.position.y / chunk_cells, 0, cpc - 1)
-		var c1x := clampi((r.end.x - 1) / chunk_cells, 0, cpc - 1)
-		var c1z := clampi((r.end.y - 1) / chunk_cells, 0, cpc - 1)
-		for cz in range(c0z, c1z + 1):
-			for cx in range(c0x, c1x + 1):
-				_pending[cz * cpc + cx] = true
-		_dirty = Rect2i()
+	_frame += 1
 	if _pending.is_empty():
 		return 0
 	var order: Array = _pending.keys()
 	if budget_ms >= 0.0 and order.size() > 1:
+		# Oldest first, so nothing waits more than a frame or two; among
+		# chunks queued on the same frame, the one nearest the camera wins.
 		var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-		if cam:
-			var p := to_local(cam.global_position)
-			var cpc := cells / chunk_cells
-			var half := cells * 0.5
-			var size := chunk_cells * cell_size
-			order.sort_custom(func(a: int, b: int) -> bool:
-				var ax := ((a % cpc + 0.5) * chunk_cells - half) * cell_size - p.x
-				var az := ((a / cpc + 0.5) * chunk_cells - half) * cell_size - p.z
-				var bx := ((b % cpc + 0.5) * chunk_cells - half) * cell_size - p.x
-				var bz := ((b / cpc + 0.5) * chunk_cells - half) * cell_size - p.z
-				return ax * ax + az * az < bx * bx + bz * bz)
+		var p := to_local(cam.global_position) if cam else Vector3.ZERO
+		var cpc := cells / chunk_cells
+		var half := cells * 0.5
+		var key := {}
+		for c: int in order:
+			var x := ((c % cpc + 0.5) * chunk_cells - half) * cell_size - p.x
+			var z := ((c / cpc + 0.5) * chunk_cells - half) * cell_size - p.z
+			key[c] = Vector2(_pending[c], x * x + z * z)
+		order.sort_custom(func(a: int, b: int) -> bool:
+			var ka: Vector2 = key[a]
+			var kb: Vector2 = key[b]
+			return ka.x < kb.x or (ka.x == kb.x and ka.y < kb.y))
 	var t0 := Time.get_ticks_usec()
 	var done := 0
 	var cpc2 := cells / chunk_cells

@@ -70,14 +70,14 @@ func _update_stats() -> void:
 	var a: Rect2i = _terrain._active
 	_stats.text = """Frame %.1f ms (%d FPS)   physics %.1f ms   draw calls %d
 Settling (%s, %.2f cm cells): %.2f ms, %d passes, active %d x %d
-Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting
+Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)
 Soil clumps in flight: %d""" % [
 		1000.0 / maxf(Engine.get_frames_per_second(), 1.0), Engine.get_frames_per_second(),
 		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		"C#" if _terrain.uses_native_solver() else "GDScript", _terrain.cell_size * 100.0,
 		_terrain.stats_settle_ms, _terrain.stats_passes, a.size.x, a.size.y,
-		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(),
+		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(), _terrain.stats_wait,
 		_particles_count()]
 
 
