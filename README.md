@@ -10,9 +10,15 @@ file when you open it.
 
 ## Status
 
-Playable prototype: drive a tracked mini digger around a deformable landscape,
-dig with the bucket, dump spoil, and push soil around with the dozer blade.
-Every litre is accounted for: what the bucket scoops is what it pours out.
+Playable prototype on a 64 m site with three machines (press `Tab` to switch):
+
+- **Mini digger** (~2.5 t, 60 L bucket, dozer blade)
+- **Backhoe loader** (~8 t, 1 m³ front loader bucket and 0.2 m³ backhoe).
+  Press `V` to swivel the seat between the loader and the backhoe.
+- **20 t excavator** (1 m³ bucket)
+
+Dig, dump spoil, build piles and push soil around. Every litre is accounted
+for: what a bucket scoops is what it pours out.
 
 ## Running
 
@@ -34,6 +40,8 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Boom up / down | `I` / `K` | Right stick Y (push = down) |
 | Bucket curl (dig) / dump | `J` / `L` | Right stick X |
 | Dozer blade up / down | `T` / `G` | RB / LB |
+| Switch machine | `Tab` | Y |
+| Backhoe loader: swivel seat (loader / backhoe) | `V` | X |
 | Cycle camera (follow, cab, free) | `C` | Back |
 | Look / orbit | Middle mouse drag | |
 | Zoom | Mouse wheel | |
@@ -44,6 +52,11 @@ In **free camera** mode the machine is parked and a debug terrain brush is
 active: left mouse digs, right mouse dumps, `[` `]` resize, `I` toggles an
 infinite bucket, `1`-`4` pick its material (topsoil, clay, sand, gravel), `WASD` / `Q` `E` move the camera.
 
+On the backhoe loader facing front, `W`/`S` are throttle and brake/reverse,
+`A`/`D` steer, `I`/`K` lift the loader arms and `J`/`L` curl and dump the
+bucket. Facing rear, the stabilisers go down and the backhoe uses the same
+layout as the excavators.
+
 ### Digging tips
 
 Lower the boom until the teeth touch the ground, then pull the stick in while
@@ -51,10 +64,13 @@ curling the bucket. Lift with the boom, swing, and open the bucket (`L`) to
 dump. A full bucket can't take more soil, so it shoves it along instead. Hard,
 undisturbed ground slows the hydraulics down. Loose spoil digs easily.
 
+With the loader, lower the bucket flat on the ground and drive into a pile,
+then curl back (`J`) and lift (`I`) before driving off.
+
 ## How the ground works
 
 `scripts/terrain/dig_terrain.gd` (`DigTerrain`) is a heightfield: a grid of
-columns, 12.5 cm apart (a 48 m square site). Each column stores its surface
+columns, 12.5 cm apart (a 64 m square site). Each column stores its surface
 height and how much of that is **loose** material, broken down by material,
 sitting on **undisturbed** native ground.
 
@@ -80,21 +96,25 @@ are rebuilt; collision is a `HeightMapShape3D` fed from the same height array.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
 
-## How the digger works
+## How the machines work
 
-`scripts/vehicles/excavator.gd` (`Excavator`) builds the machine from
-primitives, so every dimension, speed and joint limit is an exported number.
-The defaults describe a ~2.5 t mini digger with a 60 litre bucket.
+All machines extend `Machine` (`scripts/vehicles/machine.gd`) and are built
+from primitives, so every dimension, speed and joint limit is an exported
+number. The excavator script has `MINI` and `LARGE` presets.
 
-- The machine is kinematic. It sits on its tracks by sampling the ground
-  under each track and refuses slopes steeper than `max_climb_deg`.
-- The bucket's cutting edge carves away everything above it
-  (`DigTerrain.carve`). While there is room, the soil goes into the bucket.
-  Otherwise it heaps up in front of the edge.
-- How much the bucket holds depends on how far its mouth is tipped. Anything
+- Machines are kinematic. They sit on the ground by sampling it under their
+  tracks or wheels and refuse slopes steeper than `max_climb_deg`. The
+  backhoe loader drives with front-wheel (bicycle model) steering and builds
+  up speed gradually.
+- Every bucket uses `BucketSoil` (`scripts/vehicles/bucket_soil.gd`). The
+  cutting edge carves away everything above it (`DigTerrain.carve`). While
+  there is room, the soil goes into the bucket. Otherwise it heaps up in
+  front of the edge. Native ground slows the hydraulics (or bogs a loader down).
+- How much a bucket holds depends on how far its mouth is tipped. Anything
   over that pours out over the lip as soil clumps (`SoilParticles`). The clumps
-  fall, land, and become loose material.
-- The dozer blade carves anything above its edge and pushes it ahead.
+  fall, land, and become loose material of the same mix.
+- The mini digger's dozer blade carves anything above its edge and pushes it
+  ahead.
 
 ## Tests
 
@@ -113,11 +133,11 @@ renderer you may also see harmless `mesh_get_surface_count` errors.)
 
 ```
 project.godot            Godot project settings
-scenes/main.tscn         Main scene: terrain, digger, camera, light, HUD
-scripts/main.gd          Camera modes, resets
+scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
+scripts/main.gd          Active machine, camera modes, resets
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
 scripts/terrain/         Deformable terrain and soil clumps in flight
-scripts/vehicles/        Excavator rig and soil interaction
+scripts/vehicles/        Machine base, excavator, backhoe loader, bucket soil handling
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
 scripts/ui/              HUD and help
@@ -126,6 +146,5 @@ tests/                   Headless tests
 
 ## Ideas for next steps
 
-- Several materials (topsoil, clay, sand, gravel) with their own repose angles.
 - A larger world with terrain streaming, and a GPU (compute shader) version of
   the settling pass if the GDScript one becomes a bottleneck.

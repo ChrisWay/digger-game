@@ -1,35 +1,55 @@
 extends Node3D
-## Top-level game flow: camera modes, which input owner is active, resets.
+## Top-level game flow: which machine is active, camera modes, resets.
 
 @onready var terrain: DigTerrain = $Terrain
-@onready var digger: Excavator = $MiniDigger
 @onready var rig: OrbitCamera = $CameraRig
 @onready var tool: DigTool = $DigTool
 @onready var hud = $HUD
 
-var _start_xform: Transform3D
+var machines: Array[Machine] = []
+var active: Machine
+var _starts: Array[Transform3D] = []
 
 
 func _ready() -> void:
-	_start_xform = digger.global_transform
+	for c in $Machines.get_children():
+		if c is Machine:
+			machines.append(c)
+			_starts.append(c.global_transform)
+	_activate(machines[0])
 	_set_mode(OrbitCamera.Mode.FOLLOW)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("camera_cycle"):
 		_set_mode((rig.mode + 1) % 3)
+	elif event.is_action_pressed("switch_machine"):
+		var i := (machines.find(active) + 1) % machines.size()
+		_activate(machines[i])
+		if rig.mode == OrbitCamera.Mode.FREE:
+			_set_mode(OrbitCamera.Mode.FOLLOW)
 	elif event.is_action_pressed("reset_terrain"):
 		terrain.reset_terrain()
 		tool.empty_bucket()
-		digger.empty_bucket()
-		digger.teleport(_start_xform.origin, _start_xform.basis.get_euler().y)
+		for k in machines.size():
+			machines[k].empty_buckets()
+			machines[k].teleport(_starts[k].origin, _starts[k].basis.get_euler().y)
 	elif event.is_action_pressed("toggle_help"):
 		hud.show_help = not hud.show_help
+
+
+func _activate(m: Machine) -> void:
+	active = m
+	for x in machines:
+		x.controls_enabled = false
+	rig.set_follow(m)
+	hud.machine = m
+	_set_mode(rig.mode)
 
 
 func _set_mode(m: int) -> void:
 	rig.set_mode(m)
 	var free := m == OrbitCamera.Mode.FREE
-	digger.controls_enabled = not free
+	active.controls_enabled = not free
 	tool.enabled = free
 	hud.mode = m

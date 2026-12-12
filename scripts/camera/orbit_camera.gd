@@ -22,7 +22,7 @@ enum Mode { FOLLOW, CAB, FREE }
 var mode: Mode = Mode.FOLLOW
 var camera: Camera3D
 var _terrain: DigTerrain
-var _follow: Excavator
+var _follow: Machine
 var _cab_yaw := 0.0
 var _cab_pitch := -12.0
 var _focus := Vector3.ZERO
@@ -39,10 +39,15 @@ func _ready() -> void:
 	if not terrain_path.is_empty():
 		_terrain = get_node_or_null(terrain_path) as DigTerrain
 	if not follow_path.is_empty():
-		_follow = get_node_or_null(follow_path) as Excavator
+		_follow = get_node_or_null(follow_path) as Machine
 	if _follow:
 		_focus = _follow.get_focus_point()
 	_apply()
+
+
+func set_follow(m: Machine) -> void:
+	_follow = m
+	_focus = m.get_focus_point()
 
 
 func set_mode(m: Mode) -> void:
