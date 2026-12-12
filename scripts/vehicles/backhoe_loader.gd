@@ -82,6 +82,7 @@ func _ready() -> void:
 	_foot_half_width = axle_track * 0.5
 	max_climb_deg = 28.0
 	compaction_per_pass = 0.22
+	operating_mass = 8000.0
 	loader_soil.capacity = loader_capacity
 	loader_soil.width = loader_bucket_width
 	loader_soil.edge_local = Vector3(0.0, -0.38, -loader_bucket_depth)
@@ -114,6 +115,35 @@ func _contacts() -> Array:
 	]
 
 
+## Chassis (engine forward, cab aft), loader arm and bucket, backhoe and
+## bucket, with their loads (GUESSES).
+func _mass_points() -> Array:
+	var m := operating_mass
+	var loader_c := _loader_bucket.global_transform * (loader_soil.edge_local * 0.5)
+	var hoe_c := _hoe_bucket.global_transform * (hoe_soil.edge_local * 0.5)
+	return [
+		[Vector3(0.0, 0.95, 0.15), m * 0.76],
+		[to_local(_loader_arm.global_transform * Vector3(0.0, 0.0, -loader_arm_length * 0.5)), m * 0.06],
+		[to_local(loader_c), m * 0.06 + loader_soil.mass_t() * 1000.0],
+		[to_local((_hoe_boom.global_position + _hoe_stick.global_position) * 0.5), m * 0.06],
+		[to_local((_hoe_stick.global_position + _hoe_bucket.global_position) * 0.5), m * 0.04],
+		[to_local(hoe_c), m * 0.02 + hoe_soil.mass_t() * 1000.0],
+	]
+
+
+## The four tyres, or the front tyres and the stabiliser feet once they're
+## down (the rear tyres lift off).
+func _support_polygon() -> PackedVector2Array:
+	var hb := wheelbase * 0.5
+	var w := axle_track * 0.5 + 0.2
+	var rear := hb
+	var rw := w
+	if _stab_extend > 0.95:
+		rear = hb + 0.8
+		rw = 0.95 + 0.2
+	return PackedVector2Array([Vector2(-w, -hb), Vector2(w, -hb), Vector2(rw, rear), Vector2(-rw, rear)])
+
+
 func empty_buckets() -> void:
 	loader_soil.empty()
 	hoe_soil.empty()
@@ -141,7 +171,7 @@ Gamepad: D-pad drive, right stick loader"""
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if controls_enabled and event.is_action_pressed("swap_seat"):
+	if can_operate() and event.is_action_pressed("swap_seat"):
 		if not rear_mode and absf(speed) > 0.3:
 			return  # stop before swivelling
 		rear_mode = not rear_mode
@@ -150,9 +180,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_begin_frame()
 	var throttle := 0.0
 	var steer_in := 0.0
-	if controls_enabled:
+	if can_operate():
 		if rear_mode:
 			var r := hoe_soil.resistance
 			var a := Controls.axis("slew_right", "slew_left")
@@ -179,6 +210,7 @@ func _physics_process(delta: float) -> void:
 	_apply_joints()
 	loader_soil.update(_loader_bucket, _terrain, _particles, delta)
 	hoe_soil.update(_hoe_bucket, _terrain, _particles, delta)
+	_update_stability(delta)
 	_update_cylinders()
 
 

@@ -1,0 +1,143 @@
+extends SceneTree
+## Checks DigTerrain's side of the C# solver bridge (cutting windows out of
+## the arrays and copying the results back) on the standard build, using a
+## stand-in solver written in GDScript that obeys the same contract as
+## SettleSolver.cs. The C# maths itself is checked by tests/csharp.
+## Run:  godot --headless --path . -s res://tests/test_native_bridge.gd
+
+const DigTerrainScript := preload("res://scripts/terrain/dig_terrain.gd")
+
+
+## Same interface as SettleSolver.cs; settles the window with the GDScript
+## algorithm on a scratch terrain.
+class MockSolver:
+	var scratch
+	var source
+	var calls := 0
+
+	func _init(template) -> void:
+		source = template
+		scratch = DigTerrainScript.new()
+		scratch.cells = template.cells
+		scratch.cell_size = template.cell_size
+		scratch.verts_per_side = template.verts_per_side
+		var n: int = template.verts_per_side
+		for a in ["height", "loose", "compaction", "orig", "_tan_cell"]:
+			var arr := PackedFloat32Array()
+			arr.resize(n * n)
+			scratch.set(a, arr)
+		scratch.loose_mat.resize(n * n * 4)
+		scratch.grass.resize(n * n)
+		scratch.sand_mask.resize(n * n)
+		scratch.moisture = template.moisture
+		scratch._update_repose()
+
+	func Configure(_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k) -> void:
+		pass
+
+	func Run(win: Rect2i, active: Rect2i, max_passes: int, h, l, m, c, t, g, o, s) -> Array:
+		calls += 1
+		# Same repose angles as the terrain (Configure's job in C#).
+		scratch._tan_loose = source._tan_loose.duplicate()
+		scratch._tan_solid = source._tan_solid.duplicate()
+		scratch._tan_solid_min = source._tan_solid_min
+		var n: int = scratch.verts_per_side
+		var w := win.size.x
+		for z in win.size.y:
+			for x in w:
+				var i := (win.position.y + z) * n + win.position.x + x
+				var k := z * w + x
+				scratch.height[i] = h[k]
+				scratch.loose[i] = l[k]
+				scratch.compaction[i] = c[k]
+				scratch._tan_cell[i] = t[k]
+				scratch.grass[i] = g[k]
+				scratch.orig[i] = o[k]
+				scratch.sand_mask[i] = s[k]
+				for q in 4:
+					scratch.loose_mat[i * 4 + q] = m[k * 4 + q]
+		var edge: int = scratch.cells + 1
+		var x0: int = 0 if win.position.x == 0 else win.position.x + 1
+		var z0: int = 0 if win.position.y == 0 else win.position.y + 1
+		var x1: int = edge if win.end.x == edge else win.end.x - 1
+		var z1: int = edge if win.end.y == edge else win.end.y - 1
+		scratch._active = active
+		var passes := 0
+		while passes < max_passes and scratch._active.has_area():
+			var a: Rect2i = scratch._active
+			if a.position.x < x0 or a.position.y < z0 or a.end.x > x1 or a.end.y > z1:
+				break
+			scratch._settle_step()
+			passes += 1
+		for z in win.size.y:
+			for x in w:
+				var i := (win.position.y + z) * n + win.position.x + x
+				var k := z * w + x
+				h[k] = scratch.height[i]
+				l[k] = scratch.loose[i]
+				c[k] = scratch.compaction[i]
+				t[k] = scratch._tan_cell[i]
+				g[k] = scratch.grass[i]
+				for q in 4:
+					m[k * 4 + q] = scratch.loose_mat[i * 4 + q]
+		return [h, l, m, c, t, g, scratch._active, win, passes]
+
+
+var _ran := false
+var _failures := 0
+
+
+func _check(cond: bool, msg: String) -> void:
+	print("  ok   " if cond else "  FAIL ", msg)
+	if not cond:
+		_failures += 1
+
+
+func _scenario(t) -> void:
+	t.moisture = 0.3
+	var n: int = t.verts_per_side
+	for z in range(10, 40):
+		for x in range(30, 35):
+			t.height[z * n + x] -= 2.2
+	t._touch(Rect2i(29, 9, 7, 32))
+	t.deposit(Vector3(-2.0, 0, -2.0), 0.4, 1.0, Soil.pure(Soil.SAND))
+	t.deposit(Vector3(-3.3, 0, 2.5), 0.4, 0.8, Soil.pure(Soil.CLAY))
+
+
+func _make() -> Node:
+	var t = DigTerrainScript.new()
+	t.cells = 64
+	t.chunk_cells = 16
+	root.add_child(t)
+	return t
+
+
+func _process(_d: float) -> bool:
+	if _ran:
+		return true
+	_ran = true
+	print("C# bridge: windows in, results back")
+	var ref_t = _make()
+	_scenario(ref_t)
+	ref_t.settle_fully()
+	var t = _make()
+	var mock := MockSolver.new(t)
+	t._solver = mock
+	_scenario(t)
+	var v0: float = t.total_volume()
+	# A few frames through the per-frame path, then the rest in one go.
+	for k in 5:
+		t._physics_process(0.016)
+	t.settle_fully()
+	_check(mock.calls >= 2, "settled through the bridge (%d solver calls)" % mock.calls)
+	var worst := 0.0
+	for i in t.height.size():
+		worst = maxf(worst, absf(t.height[i] - ref_t.height[i]))
+		worst = maxf(worst, absf(t.loose[i] - ref_t.loose[i]))
+	_check(worst < 1e-6, "same ground as settling directly (max difference %.7f m)" % worst)
+	_check(absf(t.total_volume() - v0) < 1e-4, "volume conserved")
+	_check(not t.is_settling(), "at rest")
+	if _failures == 0:
+		print("ALL TESTS PASSED")
+	quit(1 if _failures > 0 else 0)
+	return true

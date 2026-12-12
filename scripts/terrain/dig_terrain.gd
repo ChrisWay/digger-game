@@ -18,7 +18,8 @@ extends Node3D
 ## - All operations conserve volume per material.
 ##
 ## Rendering is split into chunks so only the touched part of the mesh is
-## rebuilt; collision is a single HeightMapShape3D fed from the same array.
+## rebuilt. Chunks far from the camera are drawn at lower detail (with skirts
+## hiding the seams). Each chunk has its own HeightMapShape3D for collision.
 
 signal terrain_changed
 
@@ -59,6 +60,14 @@ signal terrain_changed
 @export_range(0.5, 1.0) var compacted_strength: float = 0.85
 ## Random seed for the starting landscape.
 @export var noise_seed: int = 1337
+## Gentle large-scale relief across the site (m); the small bumps are 1.2 m.
+@export var relief_height: float = 2.0
+## On a .NET build of Godot (where the C# settling solver runs), use cells
+## half the size: four times the columns for finer piles and trench walls.
+## Ignored on the standard build.
+@export var fine_cells: bool = false
+## Camera distances (m) beyond which chunks drop to 1/2, 1/4 and 1/8 detail.
+@export var lod_distances := PackedFloat32Array([24.0, 48.0, 96.0])
 @export var terrain_material: Material
 
 var verts_per_side: int
@@ -81,13 +90,29 @@ var _disturbed := Rect2i()  ## everything touched since the last reset
 var _active := Rect2i()        ## region still settling (empty = at rest)
 var _dirty := Rect2i()         ## region whose mesh/collision needs rebuilding
 var _chunks: Array[MeshInstance3D] = []
-var _chunk_indices := PackedInt32Array()
-var _collision_shape: HeightMapShape3D
+var _chunk_lod := PackedInt32Array()     ## detail level each chunk is built at
+var _lod_indices: Array[PackedInt32Array] = []
+var _chunk_shapes: Array[HeightMapShape3D] = []
 var _body: StaticBody3D
+var _lod_timer := 0.0
+var _noise: FastNoiseLite
+var _relief: FastNoiseLite
+## C# settling solver (SettleSolver.cs) when running on a .NET build, else null.
+var _solver: Object = null
+
+const LOD_STEPS := [1, 2, 4, 8]
+## Chunk rebuilds allowed per frame for detail changes (dirty chunks always
+## rebuild at once).
+const LOD_REBUILDS_PER_FRAME := 12
 
 
 func _ready() -> void:
 	assert(cells % chunk_cells == 0, "chunk_cells must divide cells")
+	assert(chunk_cells % 8 == 0, "chunk_cells must be a multiple of 8 (detail levels)")
+	_solver = _make_solver()
+	if _solver and fine_cells:
+		cells *= 2
+		cell_size *= 0.5
 	verts_per_side = cells + 1
 	_update_repose()
 	_generate_initial()
@@ -103,6 +128,24 @@ func _update_repose() -> void:
 		_tan_loose[m] = tan(deg_to_rad(Soil.loose_repose(m, moisture) * repose_scale))
 		_tan_solid[m] = tan(deg_to_rad(Soil.solid_repose(m, moisture)))
 		_tan_solid_min = minf(_tan_solid_min, _tan_solid[m])
+	if _solver:
+		_solver.Configure(PackedFloat32Array(_tan_loose), PackedFloat32Array(_tan_solid), compacted_strength,
+				floor_height, settle_epsilon, cell_size, topsoil_depth, gravel_depth, sand_top, sand_bottom, cells)
+
+
+## Loads the C# settling solver if this is a .NET build of Godot.
+func _make_solver() -> Object:
+	if not ClassDB.class_exists("CSharpScript"):
+		return null
+	var script = load("res://scripts/terrain/SettleSolver.cs")
+	if script == null or not script.can_instantiate():
+		return null
+	return script.new()
+
+
+## True when settling runs in C# (see SettleSolver.cs).
+func uses_native_solver() -> bool:
+	return _solver != null
 
 
 ## Native (undisturbed) material at height [param y] (terrain-local) in
@@ -150,9 +193,13 @@ func total_volume() -> float:
 	return sum * cell_size * cell_size
 
 
-## Surface height at a world position (bilinear).
+## Surface height at a world position (bilinear). Outside the site it is the
+## surrounding landscape (see [method outside_height]).
 func get_height_at(world_pos: Vector3) -> float:
 	var g := _world_to_grid(world_pos)
+	if g.x < 0.0 or g.y < 0.0 or g.x > cells or g.y > cells:
+		var lp := to_local(world_pos)
+		return outside_height(lp.x, lp.z) + global_position.y
 	var x0 := clampi(int(floor(g.x)), 0, cells - 1)
 	var z0 := clampi(int(floor(g.y)), 0, cells - 1)
 	var fx := clampf(g.x - x0, 0.0, 1.0)
@@ -404,8 +451,11 @@ func _update_cell_tan(i: int) -> void:
 func settle_fully(max_iterations: int = 10000) -> int:
 	var n := 0
 	while _active.has_area() and n < max_iterations:
-		_settle_step()
-		n += 1
+		if _solver:
+			n += maxi(_settle_native(mini(64, max_iterations - n)), 1)
+		else:
+			_settle_step()
+			n += 1
 	_flush_dirty()
 	return n
 
@@ -429,6 +479,11 @@ func reset_terrain() -> void:
 func _physics_process(_delta: float) -> void:
 	# Big regions (e.g. the whole worked area after rain) get fewer passes
 	# per frame so the frame rate holds; they still settle over a few seconds.
+	if _solver:
+		if _active.has_area():
+			_settle_native(settle_iterations_per_frame)
+		_flush_dirty()
+		return
 	var area := _active.get_area()
 	var passes := settle_iterations_per_frame if area < 20000 else maxi(1, 60000 / maxi(area, 1))
 	for _n in passes:
@@ -436,6 +491,13 @@ func _physics_process(_delta: float) -> void:
 			break
 		_settle_step()
 	_flush_dirty()
+
+
+func _process(delta: float) -> void:
+	_lod_timer -= delta
+	if _lod_timer <= 0.0:
+		_lod_timer = 0.2
+		_update_lods()
 
 
 ## One relaxation pass over the active region. Each pair of neighbouring
@@ -520,6 +582,59 @@ func _settle_step() -> void:
 	_active = _clip(changed.grow(1))
 
 
+## Runs up to [param max_passes] settling passes in C#: cuts a window of the
+## arrays around the active region, lets the solver work on it, and copies
+## back the part that changed. Returns the passes done.
+func _settle_native(max_passes: int) -> int:
+	var win := _clip(_active.grow(24))
+	var n := verts_per_side
+	var w := win.size.x
+	var h_w := PackedFloat32Array()
+	var l_w := PackedFloat32Array()
+	var m_w := PackedFloat32Array()
+	var c_w := PackedFloat32Array()
+	var t_w := PackedFloat32Array()
+	var g_w := PackedByteArray()
+	var o_w := PackedFloat32Array()
+	var s_w := PackedByteArray()
+	for z in range(win.position.y, win.end.y):
+		var a := z * n + win.position.x
+		var b := a + w
+		h_w.append_array(height.slice(a, b))
+		l_w.append_array(loose.slice(a, b))
+		m_w.append_array(loose_mat.slice(a * 4, b * 4))
+		c_w.append_array(compaction.slice(a, b))
+		t_w.append_array(_tan_cell.slice(a, b))
+		g_w.append_array(grass.slice(a, b))
+		o_w.append_array(orig.slice(a, b))
+		s_w.append_array(sand_mask.slice(a, b))
+	var r: Array = _solver.Run(win, _active, max_passes, h_w, l_w, m_w, c_w, t_w, g_w, o_w, s_w)
+	var dirty: Rect2i = r[7]
+	if dirty.has_area():
+		h_w = r[0]
+		l_w = r[1]
+		m_w = r[2]
+		c_w = r[3]
+		t_w = r[4]
+		g_w = r[5]
+		for z in range(dirty.position.y, dirty.end.y):
+			var wi := (z - win.position.y) * w + (dirty.position.x - win.position.x)
+			var i := z * n + dirty.position.x
+			for x in dirty.size.x:
+				height[i] = h_w[wi]
+				loose[i] = l_w[wi]
+				compaction[i] = c_w[wi]
+				_tan_cell[i] = t_w[wi]
+				grass[i] = g_w[wi]
+				for q in 4:
+					loose_mat[i * 4 + q] = m_w[wi * 4 + q]
+				i += 1
+				wi += 1
+		_mark_dirty(dirty)
+	_active = r[6]
+	return r[8]
+
+
 ## Re-evaluates slopes everywhere the ground has been worked, after the
 ## repose angles change with moisture. Untouched natural ground is gentle
 ## enough to be stable at any moisture.
@@ -569,10 +684,16 @@ func _generate_initial() -> void:
 	_tan_cell.resize(n * n)
 	if _tan_loose.is_empty():
 		_update_repose()
-	var noise := FastNoiseLite.new()
-	noise.seed = noise_seed
-	noise.frequency = 0.04
-	noise.fractal_octaves = 4
+	loose.fill(0.0)
+	grass.fill(1)
+	_tan_cell.fill(_tan_loose[Soil.TOPSOIL])
+	if _solver:
+		var r: Array = _solver.Generate(cells, cell_size, noise_seed, relief_height)
+		height = r[0]
+		sand_mask = r[1]
+		orig = height.duplicate()
+		return
+	_make_noise()
 	var sand_noise := FastNoiseLite.new()
 	sand_noise.seed = noise_seed + 7
 	sand_noise.frequency = 0.06
@@ -581,12 +702,41 @@ func _generate_initial() -> void:
 			var i := z * n + x
 			var wx := (x - cells * 0.5) * cell_size
 			var wz := (z - cells * 0.5) * cell_size
-			height[i] = noise.get_noise_2d(wx, wz) * 1.2
-			orig[i] = height[i]
-			loose[i] = 0.0
-			grass[i] = 1
+			height[i] = natural_height(wx, wz)
 			sand_mask[i] = 1 if sand_noise.get_noise_2d(wx, wz) > 0.15 else 0
-			_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
+	orig = height.duplicate()
+
+
+## Keep in step with SettleSolver.Generate() (C#), which builds the same
+## landscape faster on .NET builds.
+func _make_noise() -> void:
+	if _noise:
+		return
+	_noise = FastNoiseLite.new()
+	_noise.seed = noise_seed
+	_noise.frequency = 0.04
+	_noise.fractal_octaves = 4
+	_relief = FastNoiseLite.new()
+	_relief.seed = noise_seed + 3
+	_relief.frequency = 0.008
+	_relief.fractal_octaves = 2
+
+
+## The undisturbed landscape at terrain-local (x, z). Also used by the
+## scenery around the site so the two meet seamlessly.
+func natural_height(x: float, z: float) -> float:
+	_make_noise()
+	return _noise.get_noise_2d(x, z) * 1.2 + _relief.get_noise_2d(x, z) * relief_height
+
+
+## The landscape beyond the site boundary at terrain-local (x, z): the same
+## ground as the site at the fence, rising into hills further out.
+func outside_height(x: float, z: float) -> float:
+	_make_noise()
+	var half := get_half_extent()
+	var out := maxf(absf(x) - half, absf(z) - half)
+	var hills := smoothstep(20.0, 260.0, out) * (_relief.get_noise_2d(x * 0.35 + 500.0, z * 0.35) + 0.6) * 30.0
+	return natural_height(x, z) + maxf(hills, 0.0)
 
 
 func _build_nodes() -> void:
@@ -595,37 +745,98 @@ func _build_nodes() -> void:
 		mat.shader = preload("res://shaders/terrain.gdshader")
 		terrain_material = mat
 	var cpc := cells / chunk_cells
+	_body = StaticBody3D.new()
+	_body.name = "Collision"
+	add_child(_body)
+	_chunk_lod.resize(cpc * cpc)
 	for cz in cpc:
 		for cx in cpc:
 			var mi := MeshInstance3D.new()
 			mi.name = "Chunk_%d_%d" % [cx, cz]
 			add_child(mi)
 			_chunks.append(mi)
-	# Shared index buffer: every chunk has the same topology.
-	var cv := chunk_cells + 1
-	_chunk_indices.resize(chunk_cells * chunk_cells * 6)
-	var t := 0
-	for z in chunk_cells:
-		for x in chunk_cells:
-			var i0 := z * cv + x
-			var i1 := i0 + 1
-			var i2 := i0 + cv
-			var i3 := i2 + 1
-			_chunk_indices[t] = i0; _chunk_indices[t + 1] = i1; _chunk_indices[t + 2] = i2
-			_chunk_indices[t + 3] = i1; _chunk_indices[t + 4] = i3; _chunk_indices[t + 5] = i2
-			t += 6
-	_body = StaticBody3D.new()
-	_body.name = "Collision"
-	add_child(_body)
-	var cs := CollisionShape3D.new()
-	_collision_shape = HeightMapShape3D.new()
-	_collision_shape.map_width = verts_per_side
-	_collision_shape.map_depth = verts_per_side
-	cs.shape = _collision_shape
-	# HeightMapShape3D uses 1 unit per sample; scale XZ to the cell size.
-	# (Godot explicitly supports non-uniform XZ scale for heightmap shapes.)
-	cs.scale = Vector3(cell_size, 1.0, cell_size)
-	_body.add_child(cs)
+			_chunk_lod[cz * cpc + cx] = _desired_lod(cx, cz, Vector3.ZERO)
+			# One heightmap per chunk, so digging only updates a small shape.
+			# HeightMapShape3D is centred and uses 1 unit per sample, so it is
+			# scaled to the cell size (Godot supports non-uniform XZ scale here).
+			var cs := CollisionShape3D.new()
+			var shape := HeightMapShape3D.new()
+			shape.map_width = chunk_cells + 1
+			shape.map_depth = chunk_cells + 1
+			cs.shape = shape
+			cs.scale = Vector3(cell_size, 1.0, cell_size)
+			cs.position = Vector3(((cx + 0.5) * chunk_cells - cells * 0.5) * cell_size, 0.0,
+					((cz + 0.5) * chunk_cells - cells * 0.5) * cell_size)
+			_body.add_child(cs)
+			_chunk_shapes.append(shape)
+	# Shared index buffers, one per detail level: the grid plus a skirt that
+	# hangs down from the chunk's edges (both windings) to hide cracks where
+	# neighbours are drawn at a different detail.
+	for step: int in LOD_STEPS:
+		var q := chunk_cells / step
+		var cv := q + 1
+		var idx := PackedInt32Array()
+		for z in q:
+			for x in q:
+				var i0 := z * cv + x
+				var i1 := i0 + 1
+				var i2 := i0 + cv
+				var i3 := i2 + 1
+				idx.append_array([i0, i1, i2, i1, i3, i2])
+		var base := cv * cv
+		for side in 4:
+			for k in q:
+				var a := _edge_vertex(side, k, cv)
+				var b := _edge_vertex(side, k + 1, cv)
+				var sa := base + side * cv + k
+				var sb := sa + 1
+				idx.append_array([a, b, sa, b, sb, sa, a, sa, b, b, sa, sb])
+		_lod_indices.append(idx)
+
+
+## Index of the k-th vertex along one edge of a chunk grid (cv per side).
+func _edge_vertex(side: int, k: int, cv: int) -> int:
+	match side:
+		0: return k                       # z = 0
+		1: return (cv - 1) * cv + k       # z = max
+		2: return k * cv                  # x = 0
+		_: return k * cv + cv - 1         # x = max
+
+
+func _desired_lod(cx: int, cz: int, cam: Vector3) -> int:
+	var half := cells * 0.5
+	var centre := Vector3(((cx + 0.5) * chunk_cells - half) * cell_size, 0.0,
+			((cz + 0.5) * chunk_cells - half) * cell_size)
+	var d := Vector2(centre.x - cam.x, centre.z - cam.z).length() - chunk_cells * cell_size * 0.7
+	var lod := 0
+	for t in lod_distances:
+		if d > t:
+			lod += 1
+	return mini(lod, LOD_STEPS.size() - 1)
+
+
+## Rebuilds chunks whose detail level should change for the camera, nearest
+## first, a few per frame.
+func _update_lods() -> void:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null or _chunks.is_empty():
+		return
+	var p := to_local(cam.global_position)
+	var cpc := cells / chunk_cells
+	var todo := []
+	for cz in cpc:
+		for cx in cpc:
+			var c := cz * cpc + cx
+			var want := _desired_lod(cx, cz, p)
+			if want != _chunk_lod[c]:
+				todo.append([want, c])
+	if todo.is_empty():
+		return
+	todo.sort_custom(func(a, b): return a[0] < b[0])
+	for k in mini(todo.size(), LOD_REBUILDS_PER_FRAME):
+		var c: int = todo[k][1]
+		_chunk_lod[c] = todo[k][0]
+		_build_chunk(c % cpc, c / cpc)
 
 
 func _rebuild_all() -> void:
@@ -646,13 +857,25 @@ func _flush_dirty() -> void:
 	for cz in range(c0z, c1z + 1):
 		for cx in range(c0x, c1x + 1):
 			_build_chunk(cx, cz)
-	_collision_shape.map_data = height
+			_update_chunk_collision(cx, cz)
 	_dirty = Rect2i()
 
 
-func _build_chunk(cx: int, cz: int) -> void:
+func _update_chunk_collision(cx: int, cz: int) -> void:
 	var cv := chunk_cells + 1
-	var count := cv * cv
+	var n := verts_per_side
+	var data := PackedFloat32Array()
+	for lz in cv:
+		var start := (cz * chunk_cells + lz) * n + cx * chunk_cells
+		data.append_array(height.slice(start, start + cv))
+	_chunk_shapes[cz * (cells / chunk_cells) + cx].map_data = data
+
+
+func _build_chunk(cx: int, cz: int) -> void:
+	var c := cz * (cells / chunk_cells) + cx
+	var step: int = LOD_STEPS[_chunk_lod[c]]
+	var cv := chunk_cells / step + 1
+	var count := cv * cv + 4 * cv
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
@@ -664,17 +887,17 @@ func _build_chunk(cx: int, cz: int) -> void:
 	var grass_col := Color(0.2, 0.33, 0.12)
 	var k := 0
 	for lz in cv:
-		var z := cz * chunk_cells + lz
+		var z := cz * chunk_cells + lz * step
 		for lx in cv:
-			var x := cx * chunk_cells + lx
+			var x := cx * chunk_cells + lx * step
 			var i := z * n + x
 			var h := height[i]
 			verts[k] = Vector3((x - half) * cell_size, h, (z - half) * cell_size)
-			var hl := height[z * n + maxi(x - 1, 0)]
-			var hr := height[z * n + mini(x + 1, cells)]
-			var hd := height[maxi(z - 1, 0) * n + x]
-			var hu := height[mini(z + 1, cells) * n + x]
-			var nrm := Vector3(hl - hr, 2.0 * cell_size, hd - hu).normalized()
+			var hl := height[z * n + maxi(x - step, 0)]
+			var hr := height[z * n + mini(x + step, cells)]
+			var hd := height[maxi(z - step, 0) * n + x]
+			var hu := height[mini(z + step, cells) * n + x]
+			var nrm := Vector3(hl - hr, 2.0 * cell_size * step, hd - hu).normalized()
 			normals[k] = nrm
 			var col: Color
 			if grass[i] == 1 and nrm.y > 0.8:
@@ -692,16 +915,25 @@ func _build_chunk(cx: int, cz: int) -> void:
 				col.a = 1.0
 			colors[k] = col
 			k += 1
+	# Skirt vertices: copies of the edge vertices, dropped down.
+	var drop := Vector3(0.0, 0.3 + step * cell_size * 2.0, 0.0)
+	for side in 4:
+		for e in cv:
+			var src := _edge_vertex(side, e, cv)
+			verts[k] = verts[src] - drop
+			normals[k] = normals[src]
+			colors[k] = colors[src]
+			k += 1
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_INDEX] = _chunk_indices
+	arrays[Mesh.ARRAY_INDEX] = _lod_indices[_chunk_lod[c]]
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(0, terrain_material)
-	_chunks[cz * (cells / chunk_cells) + cx].mesh = mesh
+	_chunks[c].mesh = mesh
 
 
 # --------------------------------------------------------------------------

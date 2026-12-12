@@ -84,7 +84,7 @@ func _physics_process(delta: float) -> void:
 			var speed := minf(_timer * 2.0, 8.0)
 			global_position += -global_basis.z * speed * delta
 			_spin_wheels(speed * delta)
-			if _timer > 6.0:
+			if _off_site(global_position, 6.0) or _timer > 30.0:
 				state = State.AWAY
 				_timer = 0.0
 				visible = false
@@ -99,7 +99,11 @@ func _physics_process(delta: float) -> void:
 				_timer = 0.0
 				visible = true
 				global_transform = _home
-				global_position -= _home.basis.z * 30.0  # arrives from off site, reversing in
+				# Arrives from off site (through the gate), reversing in.
+				var d := 0.0
+				while not _off_site(_home.origin - _home.basis.z * d, 6.0) and d < 200.0:
+					d += 2.0
+				global_position -= _home.basis.z * d
 		State.RETURNING:
 			var to_home := _home.origin - global_position
 			var d := to_home.length()
@@ -112,6 +116,12 @@ func _physics_process(delta: float) -> void:
 				_spin_wheels(-speed * delta)
 	if state != State.WAITING:
 		_snap_y()
+
+
+func _off_site(p: Vector3, margin: float) -> bool:
+	var l := _terrain.to_local(p)
+	var e := _terrain.get_half_extent() + margin
+	return absf(l.x) > e or absf(l.z) > e
 
 
 func _snap_y() -> void:

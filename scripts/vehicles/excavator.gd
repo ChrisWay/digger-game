@@ -93,6 +93,7 @@ func _apply_preset() -> void:
 	match preset:
 		Preset.LARGE:
 			display_name = "20 t excavator"
+			operating_mass = 20000.0
 			track_length = 4.4
 			track_width = 0.6
 			track_gauge = 2.4
@@ -152,6 +153,31 @@ func _contacts() -> Array:
 	return out
 
 
+## Shares of the operating mass (GUESSES): undercarriage, house (with the
+## counterweight pulling its centre of mass to the rear), boom, stick, bucket.
+func _mass_points() -> Array:
+	var m := operating_mass
+	var u := track_length / 1.6
+	var load := bucket_soil.mass_t() * 1000.0
+	var bucket_c := _bucket.global_transform * (bucket_soil.edge_local * 0.5)
+	var out := [
+		[Vector3(0.0, track_height * 0.5, 0.0), m * (0.40 if _blade else 0.42)],
+		[to_local(_house.global_transform * Vector3(0.0, house_height * 0.4, house_length * 0.2)), m * 0.44],
+		[to_local((_boom.global_position + _stick.global_position) * 0.5), m * 0.065],
+		[to_local((_stick.global_position + _bucket.global_position) * 0.5), m * 0.035],
+		[to_local(bucket_c), m * 0.02 + load],
+	]
+	if _blade:
+		out.append([to_local(_blade.global_position), m * 0.02])
+	return out
+
+
+func _support_polygon() -> PackedVector2Array:
+	var l := track_length * 0.5
+	var w := track_gauge * 0.5 + track_width * 0.5
+	return PackedVector2Array([Vector2(-w, -l), Vector2(w, -l), Vector2(w, l), Vector2(-w, l)])
+
+
 func help_text() -> String:
 	var t := """Drive       W / S   forward / back      A / D  turn
 Slew        ← / →                       Stick  ↑ out / ↓ in
@@ -167,9 +193,10 @@ Boom        I up / K down               Bucket J curl (dig) / L dump"""
 # --------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	_begin_frame()
 	var drive := 0.0
 	var turn := 0.0
-	if controls_enabled:
+	if can_operate():
 		drive = Controls.axis("drive_back", "drive_forward")
 		turn = Controls.axis("turn_right", "turn_left")
 		var r := bucket_soil.resistance
@@ -197,6 +224,7 @@ func _physics_process(delta: float) -> void:
 	bucket_soil.update(_bucket, _terrain, _particles, delta)
 	if _blade:
 		_blade_soil(drive)
+	_update_stability(delta)
 	_update_cylinders()
 
 

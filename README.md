@@ -10,7 +10,7 @@ file when you open it.
 
 ## Status
 
-Playable prototype on a 64 m site with four machines (press `Tab` to switch):
+Playable prototype on a 128 m fenced site with four machines (press `Tab` to switch):
 
 - **Mini digger** (~2.5 t, 60 L bucket, dozer blade)
 - **Backhoe loader** (~8 t, 1 m³ front loader bucket and 0.2 m³ backhoe).
@@ -39,7 +39,9 @@ Progress is measured from the ground itself:
 
 ## Running
 
-1. Install Godot 4.3+ (standard build, not .NET) from https://godotengine.org/download
+1. Install Godot 4.3+ from https://godotengine.org/download. The standard build
+   works. The .NET build adds a faster settling solver and finer ground (see
+   "C# settling" below).
 2. Open Godot, choose **Import**, and pick this folder's `project.godot`.
 3. Press **F5** (Run Project).
 
@@ -64,6 +66,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Cycle camera (follow, cab, free) | `C` | Back |
 | Look / orbit | Middle mouse drag | |
 | Zoom | Mouse wheel | |
+| Right a tipped machine | `Backspace` | |
 | Reset the site | `F5` | |
 | Hide help | `H` | |
 
@@ -89,7 +92,7 @@ then curl back (`J`) and lift (`I`) before driving off.
 ## How the ground works
 
 `scripts/terrain/dig_terrain.gd` (`DigTerrain`) is a heightfield: a grid of
-columns, 12.5 cm apart (a 64 m square site). Each column stores its surface
+columns, 12.5 cm apart (a 128 m square site, about a million columns). Each column stores its surface
 height and how much of that is **loose** material, broken down by material,
 sitting on **undisturbed** native ground.
 
@@ -123,8 +126,36 @@ sitting on **undisturbed** native ground.
 
 Settling is a relaxation pass over neighbouring columns (including diagonals)
 that only runs over the area that is still moving, so it costs nothing once the
-ground is at rest. The mesh is split into chunks and only the touched chunks
-are rebuilt; collision is a `HeightMapShape3D` fed from the same height array.
+ground is at rest. The mesh is split into 4 m chunks and only the touched chunks
+are rebuilt. Chunks further from the camera are drawn at 1/2, 1/4 or 1/8 detail,
+with skirts hiding the seams. Each chunk has its own `HeightMapShape3D` for
+collision, so digging only updates a small shape.
+
+### C# settling (optional)
+
+On a **.NET build of Godot**, settling runs in C# (`scripts/terrain/SettleCore.cs`,
+wrapped by `SettleSolver.cs`). Each frame `DigTerrain` cuts a window out of
+its arrays around the region that is still moving, the solver runs the passes,
+and the changed part is copied back. The algorithm and arithmetic are the same
+as the GDScript `_settle_step`, so the piles come out identical. It's about 16×
+faster, so the terrain uses **finer cells**: with `fine_cells` (on in the main
+scene) the cells are 6.25 cm instead of 12.5 cm, four times the columns, for
+crisper piles, ruts and trench walls. The starting landscape is also generated
+in C#. On the standard build none of this is loaded, and everything runs in
+GDScript at 12.5 cm.
+
+To use it, open the project in Godot .NET (with the .NET 8 SDK installed) and
+press Run. Godot builds `DiggerGame.csproj` the first time. To switch the finer
+cells off, untick **Fine Cells** on the `Terrain` node.
+
+### Around the site
+
+`scripts/world/scenery.gd` builds what's beyond the diggable area: the
+landscape out to 900 m, which meets the site at the fence and rises into wooded
+hills, plus a site fence with a gate and a stone road on the east side for the
+tipper trucks. On site there's a welfare cabin by the gate, plus 14 m³ gravel
+and sand stockpiles. The stockpiles are real loose material you can load, and
+they are tipped again after a reset. None of the scenery is deformable.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
 
@@ -147,6 +178,19 @@ number. The excavator script has `MINI` and `LARGE` presets.
   fall, land, and become loose material of the same mix.
 - The mini digger's dozer blade carves anything above its edge and pushes it
   ahead.
+- **Machines can tip over.** Each machine shares its operating mass between
+  its parts (undercarriage, house and counterweight, boom, stick, bucket, plus
+  whatever soil is in the bucket). The centre of mass is projected along
+  gravity, plus any braking or cornering acceleration, onto the support
+  polygon: the tracks, the tyres, or the backhoe's stabiliser feet once they
+  are down. A corner hanging over a trench doesn't count, so the support
+  shrinks to the trench edge. If the centre of mass leaves the polygon, the
+  machine pivots about that edge as a rigid body. Swing the load back in time
+  and it rocks back down with a thump. Past about 55° it goes over. The second
+  bar in the HUD shows stability, and `Backspace` rights a tipped machine. On
+  flat ground the 20 t excavator holds a full bucket at full reach. A loaded
+  mini digger goes over on a 40° side slope, or with a track over a pit and the
+  arm swung out over it.
 
 ## Sound
 
@@ -166,6 +210,17 @@ godot --headless --path . -s res://tests/test_terrain.gd
 godot --headless --path . -s res://tests/test_excavator.gd
 godot --headless --path . -s res://tests/test_jobs.gd
 godot --headless --path . -s res://tests/test_roller.gd
+godot --headless --path . -s res://tests/test_tipping.gd
+godot --headless --path . -s res://tests/test_native_bridge.gd
+```
+
+The C# solver has plain .NET tests (no Godot needed). They replay a scenario
+recorded with the GDScript solver and check the C# one matches it, on the
+whole grid and through moving windows:
+
+```sh
+godot --headless --path . -s res://tests/make_settle_fixture.gd -- /tmp/settle_fixture.bin
+dotnet run --project tests/csharp -c Release -- /tmp/settle_fixture.bin
 ```
 
 Each prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
@@ -178,7 +233,7 @@ project.godot            Godot project settings
 scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
 scripts/main.gd          Active machine, camera modes, resets
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
-scripts/terrain/         Deformable terrain and soil clumps in flight
+scripts/terrain/         Deformable terrain, soil clumps in flight, C# settling solver (optional)
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
 shaders/                 Terrain surface shader
 scripts/camera/          Follow / cab / free camera
@@ -187,11 +242,10 @@ scripts/jobs/            Site jobs and the job panel
 scripts/world/           Weather (rain, wetness)
 scripts/audio/           Procedural machine sound
 scripts/ui/              HUD and help
-tests/                   Headless tests
+tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
 ```
 
 ## Ideas for next steps
 
-- Physics-based machines (tipping, bucket force limits) instead of kinematic ones.
-- A larger world with terrain streaming, and a GPU (compute shader) or C# version of
-  the settling pass if the GDScript one becomes a bottleneck.
+- Bucket force limits (digging force lifting the machine, slew inertia).
+- Terrain streaming for sites much larger than 128 m.

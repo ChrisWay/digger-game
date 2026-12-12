@@ -32,11 +32,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_mode(OrbitCamera.Mode.FOLLOW)
 	elif event.is_action_pressed("reset_terrain"):
 		terrain.reset_terrain()
+		$Scenery.prepare_site()
 		tool.empty_bucket()
 		for k in machines.size():
 			machines[k].empty_buckets()
 			machines[k].teleport(_starts[k].origin, _starts[k].basis.get_euler().y)
 		job_board.reset_all()
+	elif event.is_action_pressed("recover_machine"):
+		if active.tipped_over or active.tip_angle > 0.0:
+			active.recover()
 	elif event.is_action_pressed("toggle_help"):
 		hud.show_help = not hud.show_help
 
