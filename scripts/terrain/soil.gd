@@ -16,6 +16,11 @@ const COUNT := 4
 const NAMES: Array[String] = ["Topsoil", "Clay", "Sand", "Gravel"]
 const LOOSE_REPOSE_DEG: Array[float] = [35.0, 42.0, 31.0, 38.0]
 const SOLID_REPOSE_DEG: Array[float] = [65.0, 78.0, 42.0, 55.0]
+## Saturated values. Water does different things to different soils: damp
+## sand gains cohesion and stands steeper (sandcastles), wet clay and topsoil
+## turn to mud and slump, gravel drains and barely changes. GUESSES.
+const LOOSE_REPOSE_WET_DEG: Array[float] = [29.0, 27.0, 40.0, 37.0]
+const SOLID_REPOSE_WET_DEG: Array[float] = [55.0, 58.0, 62.0, 52.0]
 ## Bulk density, tonnes per m^3 (loose). For machine loads later.
 const DENSITY: Array[float] = [1.3, 1.7, 1.6, 1.8]
 const COLOR_LOOSE: Array[Color] = [
@@ -30,6 +35,14 @@ const COLOR_SOLID: Array[Color] = [
 	Color(0.76, 0.64, 0.42),
 	Color(0.43, 0.42, 0.4),
 ]
+
+
+static func loose_repose(material: int, moisture: float) -> float:
+	return lerpf(LOOSE_REPOSE_DEG[material], LOOSE_REPOSE_WET_DEG[material], moisture)
+
+
+static func solid_repose(material: int, moisture: float) -> float:
+	return lerpf(SOLID_REPOSE_DEG[material], SOLID_REPOSE_WET_DEG[material], moisture)
 
 
 ## A mix that is all one material, as fractions summing to 1.

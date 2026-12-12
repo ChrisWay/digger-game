@@ -30,6 +30,15 @@ signal terrain_changed
 @export var chunk_cells: int = 32
 ## Scales every material's loose angle of repose (1 = values in [Soil]).
 @export_range(0.5, 1.5) var repose_scale: float = 1.0
+## How wet the ground is, 0 (dry) to 1 (saturated). Changes every
+## material's angles of repose; see [Soil]. Set by the weather.
+@export_range(0.0, 1.0) var moisture: float = 0.0:
+	set(v):
+		moisture = clampf(v, 0.0, 1.0)
+		if terrain_material is ShaderMaterial:
+			(terrain_material as ShaderMaterial).set_shader_parameter("wetness", moisture)
+		if absf(moisture - _applied_moisture) >= 0.04 or (moisture != _applied_moisture and (moisture == 0.0 or moisture == 1.0)):
+			_apply_moisture()
 ## Topsoil thickness, metres.
 @export var topsoil_depth: float = 0.35
 ## Depth below the original surface where gravel starts, metres.
@@ -61,6 +70,8 @@ var _tan_cell := PackedFloat32Array() ## loose repose tan per vertex (from its m
 var _tan_loose: Array[float] = []
 var _tan_solid: Array[float] = []
 var _tan_solid_min := 0.0
+var _applied_moisture := 0.0
+var _disturbed := Rect2i()  ## everything touched since the last reset
 var _active := Rect2i()        ## region still settling (empty = at rest)
 var _dirty := Rect2i()         ## region whose mesh/collision needs rebuilding
 var _chunks: Array[MeshInstance3D] = []
@@ -83,8 +94,8 @@ func _update_repose() -> void:
 	_tan_solid.resize(Soil.COUNT)
 	_tan_solid_min = INF
 	for m in Soil.COUNT:
-		_tan_loose[m] = tan(deg_to_rad(Soil.LOOSE_REPOSE_DEG[m] * repose_scale))
-		_tan_solid[m] = tan(deg_to_rad(Soil.SOLID_REPOSE_DEG[m]))
+		_tan_loose[m] = tan(deg_to_rad(Soil.loose_repose(m, moisture) * repose_scale))
+		_tan_solid[m] = tan(deg_to_rad(Soil.solid_repose(m, moisture)))
 		_tan_solid_min = minf(_tan_solid_min, _tan_solid[m])
 
 
@@ -374,6 +385,7 @@ func is_settling() -> bool:
 func reset_terrain() -> void:
 	_generate_initial()
 	_active = Rect2i()
+	_disturbed = Rect2i()
 	_rebuild_all()
 
 
@@ -382,7 +394,11 @@ func reset_terrain() -> void:
 # --------------------------------------------------------------------------
 
 func _physics_process(_delta: float) -> void:
-	for _n in settle_iterations_per_frame:
+	# Big regions (e.g. the whole worked area after rain) get fewer passes
+	# per frame so the frame rate holds; they still settle over a few seconds.
+	var area := _active.get_area()
+	var passes := settle_iterations_per_frame if area < 20000 else maxi(1, 60000 / maxi(area, 1))
+	for _n in passes:
 		if not _active.has_area():
 			break
 		_settle_step()
@@ -470,8 +486,28 @@ func _settle_step() -> void:
 	_active = _clip(changed.grow(1))
 
 
+## Re-evaluates slopes everywhere the ground has been worked, after the
+## repose angles change with moisture. Untouched natural ground is gentle
+## enough to be stable at any moisture.
+func _apply_moisture() -> void:
+	_applied_moisture = moisture
+	if _tan_loose.is_empty():
+		return
+	_update_repose()
+	if not _disturbed.has_area():
+		return
+	for z in range(_disturbed.position.y, _disturbed.end.y):
+		for x in range(_disturbed.position.x, _disturbed.end.x):
+			var i := _idx(x, z)
+			if loose[i] > 0.0:
+				_update_cell_tan(i)
+	_active = _disturbed if not _active.has_area() else _active.merge(_disturbed)
+	_mark_dirty(_disturbed)
+
+
 func _touch(rect: Rect2i) -> void:
 	var r := _clip(rect.grow(1))
+	_disturbed = r if not _disturbed.has_area() else _disturbed.merge(r)
 	_mark_dirty(r)
 	_active = r if not _active.has_area() else _active.merge(r)
 	terrain_changed.emit()

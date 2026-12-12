@@ -10,6 +10,8 @@ uniform float grain_scale = 9.0;
 uniform float grain_strength = 0.22;
 uniform float patch_scale = 0.35;
 uniform float patch_strength = 0.12;
+// 0 dry .. 1 soaked: wet soil is darker and shinier.
+uniform float wetness = 0.0;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -64,7 +66,8 @@ void fragment() {
 	vec3 base = COLOR.rgb;
 	base *= 1.0 + (grain - 0.5) * grain_strength * 2.0;
 	base *= 1.0 + (patches - 0.5) * patch_strength * 2.0;
+	base *= mix(1.0, 0.55, wetness);
 	ALBEDO = base;
-	ROUGHNESS = 0.92 + 0.08 * grain;
-	SPECULAR = 0.3;
+	ROUGHNESS = mix(0.92 + 0.08 * grain, 0.6 + 0.2 * grain, wetness);
+	SPECULAR = mix(0.3, 0.45, wetness);
 }

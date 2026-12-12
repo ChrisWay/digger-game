@@ -57,6 +57,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Switch machine | `Tab` | Y |
 | Backhoe loader: swivel seat (loader / backhoe) | `V` | X |
 | Next job | `M` | Start |
+| Rain on / off | `R` | |
 | Cycle camera (follow, cab, free) | `C` | Back |
 | Look / orbit | Middle mouse drag | |
 | Zoom | Mouse wheel | |
@@ -99,6 +100,10 @@ sitting on **undisturbed** native ground.
   bucket depends on where and how deep you dig. The HUD shows the bucket's mix.
 - **Loose material** slides downhill until no slope is steeper than the angle
   of repose of what it's made of. Mixed piles use a blend.
+- **Rain** (`R`) soaks the ground over about a minute and it dries over a
+  few minutes. Wet clay and topsoil slump (clay trench walls cave in), while
+  damp sand stands steeper than dry sand. Gravel barely changes. Wet ground
+  looks darker and shinier.
 - **Tracks and tyres** sink into loose material (up to 25 cm) and shove it
   out to the sides, leaving ruts. Native ground is firm.
 - **Native ground** stands steeper. An over-steep face collapses into loose
@@ -168,13 +173,15 @@ shaders/                 Terrain surface shader
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
 scripts/jobs/            Site jobs and the job panel
+scripts/world/           Weather (rain, wetness)
+scripts/audio/           Procedural machine sound
 scripts/ui/              HUD and help
 tests/                   Headless tests
 ```
 
 ## Ideas for next steps
 
-- Wet soil (rain makes clay sticky and sand stand steeper) and compaction.
+- Compaction (rolled fill that stands steeper than loose spoil).
 - Physics-based machines (tipping, bucket force limits) instead of kinematic ones.
 - A larger world with terrain streaming, and a GPU (compute shader) or C# version of
   the settling pass if the GDScript one becomes a bottleneck.
