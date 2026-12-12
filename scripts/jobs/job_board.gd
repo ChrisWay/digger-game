@@ -7,6 +7,7 @@ extends CanvasLayer
 
 var jobs: Array[Job] = []
 var active := 0
+var terrain: DigTerrain
 var _started: Array[bool] = []
 var _panel: PanelContainer
 var _title: Label
@@ -18,7 +19,7 @@ var _banner_time := 0.0
 
 
 func _ready() -> void:
-	var terrain := get_node(terrain_path) as DigTerrain
+	terrain = get_node(terrain_path) as DigTerrain
 	for c in get_node(jobs_path).get_children():
 		if c is Job:
 			jobs.append(c)
@@ -51,6 +52,29 @@ func _select(i: int) -> void:
 	if not _started[i]:
 		_started[i] = true
 		job.start()
+	_apply_grade(job.grade_target())
+
+
+## Target level of the active job (see Job.grade_target), or {}.
+func active_grade() -> Dictionary:
+	if jobs.is_empty():
+		return {}
+	return jobs[active].grade_target()
+
+
+## Paints the job's target level onto the ground through the terrain shader.
+func _apply_grade(g: Dictionary) -> void:
+	var mat := terrain.terrain_material as ShaderMaterial
+	if mat == null:
+		return
+	mat.set_shader_parameter("grade_enabled", not g.is_empty())
+	if g.is_empty():
+		return
+	var r: Rect2 = g.rect
+	mat.set_shader_parameter("grade_rect", Vector4(r.position.x, r.position.y, r.end.x, r.end.y))
+	mat.set_shader_parameter("grade_level", g.level)
+	mat.set_shader_parameter("grade_tol", g.tol)
+	mat.set_shader_parameter("grade_low", g.low)
 
 
 func _on_completed(job: Job) -> void:
