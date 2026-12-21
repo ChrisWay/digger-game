@@ -60,6 +60,17 @@ func _measure() -> float:
 	return 0.0
 
 
+## The surface this job wants the ground cut or filled to, for the terrain's
+## grade overlay and the HUD's bucket-to-grade readout. Returns {} when the
+## job has none, otherwise:
+##   rect:  Rect2 footprint in world X/Z
+##   level: target height, world Y
+##   tol:   +/- tolerance that counts as on grade (m)
+##   low:   depth below grade that counts as over-dug (m)
+func grade_target() -> Dictionary:
+	return {}
+
+
 func _build_markers() -> void:
 	pass
 

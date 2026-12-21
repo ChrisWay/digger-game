@@ -21,6 +21,11 @@ func start() -> void:
 	super()
 
 
+func grade_target() -> Dictionary:
+	return {"rect": Rect2(global_position.x - size.x * 0.5, global_position.z - size.y * 0.5, size.x, size.y),
+			"level": terrain.global_position.y + target_level, "tol": tolerance, "low": tolerance}
+
+
 func detail() -> String:
 	return "%d%% within ±%d cm of the level  ·  %d%% high  ·  %d%% low" % [roundi(progress * 100.0),
 			roundi(tolerance * 100.0), roundi(100.0 * _high / maxf(_cells.size(), 1)),
@@ -49,16 +54,5 @@ func _build_markers() -> void:
 	var corners := [c + Vector3(-hx, 0, -hz), c + Vector3(hx, 0, -hz), c + Vector3(hx, 0, hz), c + Vector3(-hx, 0, hz)]
 	for k in 4:
 		_peg(corners[k], 1.2)
-	# A laser-level plane at the target height.
-	var plane := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = size
-	plane.mesh = pm
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.2, 0.2, 0.22)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	plane.material_override = m
-	add_child(plane)
-	plane.global_position = Vector3(c.x, terrain.global_position.y + target_level + 0.01, c.z)
+	# The target level is drawn on the ground by the terrain shader
+	# (see grade_target): high, on-level and low ground each get a colour.

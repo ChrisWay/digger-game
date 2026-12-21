@@ -26,8 +26,8 @@ for: what a bucket scoops is what it pours out.
 The panel at the top right shows the current job. Press `M` for the next one.
 Progress is measured from the ground itself:
 
-1. **Dig the footings**: a pegged-out 4 m × 3 m pit, 1 m deep (mini digger).
-   Over-digging is flagged.
+1. **Dig the footings**: a pegged-out 4 m × 3 m pit with a flat bottom 1 m
+   below the average original ground (mini digger). Over-digging is flagged.
 2. **Move the sand**: shift 8 m³ of delivered sand into a roped-off bay
    (backhoe loader).
 3. **Level the pad**: grade 6 m × 6 m to a laser level within ±6 cm (blade).
@@ -36,6 +36,14 @@ Progress is measured from the ground itself:
    reverses in.
 5. **Roll the fill**: a 30 cm layer of fill is spread on a 6 m × 4 m pad.
    Roll it until at least 90% of it is compacted (roller).
+
+On the footings and the pad the target level is painted onto the ground
+inside the footprint. White contour lines mark every 25 cm above the level,
+so you can count them down. The ground turns amber over the last half metre,
+green within tolerance, orange when it is a little low and red when it is
+over-dug (on the pad, red means it needs filling). While your bucket is over
+the job, a panel at the bottom of the screen shows how far its cutting edge,
+and the ground under it, are from the level, like a machine-control display.
 
 ## Running
 
