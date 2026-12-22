@@ -132,6 +132,8 @@ func _physics_process(_dt: float) -> bool:
 			if sf == 1:
 				use(m)
 				hoe.rear_mode = m == hoe
+				if m == big:
+					big.teleport(big.global_position, deg_to_rad(-135.0))  # not at the truck
 				pose(m, 45.0 if m == hoe else 25.0, -80.0, 0.0)
 				hold(["boom_down"])
 			if sf == 230:

@@ -171,6 +171,12 @@ func _build_rig() -> void:
 	_box(_front_frame, Vector3(drum_width + 0.32, 0.2, 1.2), Vector3(0.0, drum_radius * 2.0 + 0.2, -hb + 0.2), yellow)
 	_box(_front_frame, Vector3(0.7, 0.4, 1.0), Vector3(0.0, drum_radius * 2.0 + 0.05, -0.45), dark)  # hitch
 
+	solid_reach = wheelbase + 1.5
+	_solid(_front_frame, Vector3(drum_width + 0.32, drum_radius * 2.0 + 0.3, drum_radius * 2.0),
+			Vector3(0.0, drum_radius + 0.15, -hb + 0.2))
+	_solid(self, Vector3(2.05, 2.0, tyre_radius * 2.0 + 0.2), Vector3(0.0, 1.0, hb))
+	_solid(self, Vector3(1.7, 1.75, 1.5), Vector3(0.0, 2.05, hb - 0.95))
+
 	# Rear frame: engine, tyres, cab.
 	for side in [-1.0, 1.0]:
 		var spin := Node3D.new()

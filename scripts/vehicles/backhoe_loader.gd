@@ -222,6 +222,7 @@ func _physics_process(delta: float) -> void:
 			d = Controls.axis("bucket_curl", "bucket_dump")
 		# A buried bucket slows or stalls whichever motions have to force it
 		# through the ground, or moves the machine (see _move_joint).
+		var was: Array[float] = [slew, boom, stick, bucket]
 		slew = _move_joint(_j_slew, slew, a, slew_speed_deg, -85.0, 85.0,
 				_kingpost.global_position, _kingpost.global_basis.y, delta, _slew_inertia())
 		boom = _move_joint(_j_boom, boom, b, boom_speed_deg, -20.0, 75.0,
@@ -230,6 +231,7 @@ func _physics_process(delta: float) -> void:
 				_hoe_stick.global_position, _hoe_stick.global_basis.x, delta)
 		bucket = _move_joint(_j_bucket, bucket, d, bucket_speed_deg, -170.0, 30.0,
 				_hoe_bucket.global_position, _hoe_bucket.global_basis.x, delta)
+		_settle_joints([&"slew", &"boom", &"stick", &"bucket"], was, [_j_slew, _j_boom, _j_stick, _j_bucket])
 		_set_hydraulics([a, b, c, d], 0, 0.0, hoe_soil.resistance)
 	else:
 		_j_slew.stop()
@@ -243,10 +245,12 @@ func _physics_process(delta: float) -> void:
 			steer_in = Controls.wheeled_steer()
 			b = Controls.axis("boom_down", "boom_up")
 			d = Controls.axis("bucket_dump", "bucket_curl")
+		var was: Array[float] = [lift, tilt]
 		lift = _move_joint(_j_lift, lift, b, lift_speed_deg, LIFT_MIN, LIFT_MAX,
 				_loader_arm.global_position, _loader_arm.global_basis.x, delta)
 		tilt = _move_joint(_j_tilt, tilt, d, tilt_speed_deg, TILT_MIN, TILT_MAX,
 				_loader_bucket.global_position, _loader_bucket.global_basis.x, delta)
+		_settle_joints([&"lift", &"tilt"], was, [_j_lift, _j_tilt])
 		# Pushing a buried loader bucket through the ground bogs the machine
 		# down.
 		if absf(throttle) > 0.01:
@@ -308,13 +312,17 @@ func _drive(throttle: float, steer_in: float, free: float, delta: float) -> void
 		s.rotation.y = deg_to_rad(steer)
 
 
-func _apply_joints() -> void:
+func _pose_arm() -> void:
 	_loader_arm.rotation.x = deg_to_rad(lift)
 	_loader_bucket.rotation.x = deg_to_rad(tilt - lift)
 	_kingpost.rotation.y = deg_to_rad(slew)
 	_hoe_boom.rotation.x = deg_to_rad(boom)
 	_hoe_stick.rotation.x = deg_to_rad(stick)
 	_hoe_bucket.rotation.x = deg_to_rad(bucket)
+
+
+func _apply_joints() -> void:
+	_pose_arm()
 	for s in _stabilisers:
 		# Extend until the foot pad (0.33 m below the leg's pivot) rests on
 		# the ground under it, never further than the rams reach.
@@ -403,6 +411,14 @@ func _build_rig() -> void:
 	_cab_eye.position = Vector3(0.0, cab_y + 1.2, cab_z)
 	add_child(_cab_eye)
 
+	# Solid shape: running gear, hood, cab.
+	solid_reach = wheelbase + hoe_boom_length + hoe_stick_length + hoe_bucket_length + 1.0
+	_solid(self, Vector3(axle_track + 0.4, 1.0, wheelbase + front_wheel_radius + rear_wheel_radius),
+			Vector3(0.0, 0.6, (rear_wheel_radius - front_wheel_radius) * 0.5))
+	_solid(self, Vector3(1.2, 0.85, 1.6), Vector3(0.0, 1.15, -hb - 0.1))
+	_solid(self, Vector3(1.75, cab_h + 0.1, 1.7), Vector3(0.0, cab_y + cab_h * 0.5, cab_z))
+	_solid(self, Vector3(2.1, 0.7, 0.5), Vector3(0.0, 0.95, hb + 0.8))  # stabilisers
+
 	# --- Front loader ------------------------------------------------------
 	_loader_arm = Node3D.new()
 	_loader_arm.name = "LoaderArm"
@@ -412,12 +428,15 @@ func _build_rig() -> void:
 		var arm := _box(_loader_arm, Vector3(0.14, 0.24, loader_arm_length),
 				Vector3(side * 0.78, 0.0, -loader_arm_length * 0.5), yellow)
 		arm.rotation.x = deg_to_rad(-4.0)
+		_solid(_loader_arm, Vector3(0.14, 0.24, loader_arm_length), arm.position, true, arm.basis)
 	_box(_loader_arm, Vector3(1.7, 0.16, 0.16), Vector3(0.0, -0.05, -loader_arm_length * 0.72), yellow)  # cross tube
 	_loader_bucket = Node3D.new()
 	_loader_bucket.name = "LoaderBucket"
 	_loader_bucket.position = Vector3(0.0, 0.0, -loader_arm_length)
 	_loader_arm.add_child(_loader_bucket)
 	_build_loader_bucket(_loader_bucket, dark, steel)
+	_solid(_loader_bucket, Vector3(loader_bucket_width, 0.63, loader_bucket_depth),
+			Vector3(0.0, -0.065, -loader_bucket_depth * 0.5), true)
 	# Soil lies on the floor and fills upward, inside the profile closed
 	# off by the mouth.
 	_loader_load = _make_load(_loader_bucket, _loader_profile(), Vector2(0.0, 1.0), loader_bucket_width * 0.5)
@@ -456,15 +475,21 @@ func _build_rig() -> void:
 	s1.basis = Basis.looking_at(bend, Vector3.UP)
 	var s2 := _box(_hoe_boom, Vector3(0.16, 0.2, (tip - bend).length()), (bend + tip) * 0.5, yellow)
 	s2.basis = Basis.looking_at(tip - bend, Vector3.UP)
+	_solid(_hoe_boom, Vector3(0.18, 0.22, bend.length()), s1.position, true, s1.basis)
+	_solid(_hoe_boom, Vector3(0.16, 0.2, (tip - bend).length()), s2.position, true, s2.basis)
 	_hoe_stick = Node3D.new()
 	_hoe_stick.position = tip
 	_hoe_boom.add_child(_hoe_stick)
 	_box(_hoe_stick, Vector3(0.14, 0.18, hoe_stick_length + 0.3), Vector3(0.0, 0.0, -hoe_stick_length * 0.5 + 0.15), yellow)
+	_solid(_hoe_stick, Vector3(0.14, 0.18, hoe_stick_length + 0.3),
+			Vector3(0.0, 0.0, -hoe_stick_length * 0.5 + 0.15), true)
 	_cyl(_hoe_stick, 0.08, 0.25, Vector3.ZERO, steel)
 	_hoe_bucket = Node3D.new()
 	_hoe_bucket.position = Vector3(0.0, 0.0, -hoe_stick_length)
 	_hoe_stick.add_child(_hoe_bucket)
 	_build_hoe_bucket(_hoe_bucket, dark, steel)
+	_solid(_hoe_bucket, Vector3(hoe_bucket_width, hoe_bucket_length * 0.55, hoe_bucket_length),
+			Vector3(0.0, hoe_bucket_length * 0.275, -hoe_bucket_length * 0.5), true)
 	# Soil packs against the curved back (+Y) and fills toward the mouth.
 	_hoe_load = _make_load(_hoe_bucket, _hoe_profile(), Vector2(0.0, -1.0), hoe_bucket_width * 0.5)
 	_add_ram(swing, Vector3(0.0, -0.25, -0.1), _hoe_boom, Vector3(0.0, 0.0, -hoe_boom_length * 0.35), yellow, chrome, 1.4)

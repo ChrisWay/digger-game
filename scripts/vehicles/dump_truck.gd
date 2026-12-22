@@ -13,6 +13,12 @@ signal load_delivered(volume: float, count: int)
 ## Heading in degrees (0 = facing -Z). Applied on ready.
 @export var yaw_deg := 0.0
 
+## Boxes nothing can go through (see [SolidBox]). The body is open on top.
+var solids: Array[SolidBox] = []
+var solid_reach := 5.5
+## True while something is in the truck's way.
+var blocked := false
+
 enum State { WAITING, LEAVING, AWAY, RETURNING }
 
 var state := State.WAITING
@@ -23,6 +29,7 @@ var loads_delivered := 0
 var _terrain: DigTerrain
 var _home: Transform3D
 var _timer := 0.0
+var _speed := 0.0
 var _body_origin := Vector3.ZERO  ## inside floor centre of the body, local
 var _load_mesh: MeshInstance3D
 var _wheels: Array[Node3D] = []
@@ -30,6 +37,7 @@ var _wheels: Array[Node3D] = []
 
 func _ready() -> void:
 	add_to_group("soil_containers")
+	add_to_group(SolidBox.MOVING)
 	_terrain = get_node(terrain_path) as DigTerrain
 	rotation.y = deg_to_rad(yaw_deg)
 	_build()
@@ -66,6 +74,8 @@ func reset() -> void:
 	_snap_to_ground()
 	_home = global_transform
 	state = State.WAITING
+	blocked = false
+	_speed = 0.0
 	load_mix = Soil.empty()
 	fill = 0.0
 	loads_delivered = 0
@@ -82,9 +92,12 @@ func _physics_process(delta: float) -> void:
 	match state:
 		State.LEAVING:
 			# Pull forward and away.
-			var speed := minf(_timer * 2.0, 8.0)
-			global_position += -global_basis.z * speed * delta
-			_spin_wheels(speed * delta)
+			var dir := -global_basis.z
+			_roll(dir, 8.0, 2.0, delta)
+			global_position += dir * _speed * delta
+			_spin_wheels(_speed * delta)
+			if blocked:
+				_timer -= delta  # it isn't getting anywhere
 			if _off_site(global_position, 6.0) or _timer > 30.0:
 				state = State.AWAY
 				_timer = 0.0
@@ -108,15 +121,41 @@ func _physics_process(delta: float) -> void:
 		State.RETURNING:
 			var to_home := _home.origin - global_position
 			var d := to_home.length()
-			var speed := clampf(d * 0.8, 1.0, 8.0)
 			if d < 0.05:
 				global_transform = _home
 				state = State.WAITING
+				blocked = false
+				_speed = 0.0
 			else:
-				global_position += to_home / d * minf(speed * delta, d)
-				_spin_wheels(-speed * delta)
+				_roll(to_home / d, clampf(d * 0.8, 1.0, 8.0), 4.0, delta)
+				global_position += to_home / d * minf(_speed * delta, d)
+				_spin_wheels(-_speed * delta)
 	if state != State.WAITING:
 		_snap_y()
+
+
+## Works out [member _speed] towards [param top]: the driver brakes for any
+## machine in the way along [param dir], and waits for it to move.
+func _roll(dir: Vector3, top: float, accel: float, delta: float) -> void:
+	const BRAKES := 10.0
+	var look := (1.0 if blocked else 0.4) + _speed * _speed / (2.0 * BRAKES) + _speed * delta
+	var others: Array[SolidBox] = []
+	for thing in get_tree().get_nodes_in_group(SolidBox.MOVING):
+		if thing != self and global_position.distance_to(thing.global_position) < solid_reach + thing.solid_reach + look:
+			others.append_array(thing.solids)
+	blocked = false
+	if not others.is_empty():
+		var steps := ceili(look / 0.4)
+		var now := SolidBox.depth(solids, others)
+		for k in steps:
+			var hit := SolidBox.depth(solids, others, dir * look * (k + 1) / steps)
+			if SolidBox.stops(now, hit):
+				blocked = true
+				break
+	if blocked:
+		_speed = move_toward(_speed, 0.0, BRAKES * delta)
+	else:
+		_speed = minf(move_toward(_speed, top, accel * delta), top)
 
 
 func _off_site(p: Vector3, margin: float) -> bool:
@@ -170,6 +209,12 @@ func _build() -> void:
 		_b(Vector3(0.08, by, bz + 0.16), _body_origin + Vector3(side * (bx * 0.5 + 0.04), by * 0.5, 0), red)
 	_b(Vector3(bx + 0.16, by + 0.3, 0.08), _body_origin + Vector3(0, (by + 0.3) * 0.5, -bz * 0.5 - 0.04), red)  # headboard
 	_b(Vector3(bx + 0.16, by, 0.08), _body_origin + Vector3(0, by * 0.5, bz * 0.5 + 0.04), red)       # tailgate
+	_solid(Vector3(bx + 0.16, 1.15, 8.0), Vector3(0, 0.6, 0.2))  # chassis and wheels
+	_solid(Vector3(2.4, 1.9, 2.0), Vector3(0, 1.75, -3.15))       # cab
+	for side in [-1.0, 1.0]:
+		_solid(Vector3(0.08, by, bz + 0.16), _body_origin + Vector3(side * (bx * 0.5 + 0.04), by * 0.5, 0))
+	_solid(Vector3(bx + 0.16, by + 0.3, 0.08), _body_origin + Vector3(0, (by + 0.3) * 0.5, -bz * 0.5 - 0.04))
+	_solid(Vector3(bx + 0.16, by, 0.08), _body_origin + Vector3(0, by * 0.5, bz * 0.5 + 0.04))
 	_load_mesh = MeshInstance3D.new()
 	var lm := BoxMesh.new()
 	lm.size = Vector3(bx - 0.02, 1.0, bz - 0.02)
@@ -203,6 +248,10 @@ func _build() -> void:
 			hub.material_override = steel
 			w.add_child(hub)
 			_wheels.append(w)
+
+
+func _solid(size: Vector3, pos: Vector3) -> void:
+	solids.append(SolidBox.new(self, size, pos))
 
 
 func _m(c: Color, metal := 0.1) -> StandardMaterial3D:

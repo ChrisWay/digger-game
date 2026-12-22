@@ -212,6 +212,14 @@ number. The excavator script has `MINI` and `LARGE` presets.
   the bucket is buried, the ground holds its load in. Out of the ground, it
   pours off whatever its tilt can't hold. Dragged heel-first along the ground,
   the bucket pushes soil ahead of it, clear of its next cut.
+- **Things on site are solid** (`SolidBox`, `scripts/world/solid_box.gd`).
+  Machines, the dump truck, the cabin and the fence are each a handful of
+  boxes. A machine checks its own before it drives or moves its arm, and only
+  a move that would push further into something is stopped, joint by joint, so
+  it can always back away. The truck's body is open on top, so a bucket can
+  reach in. The truck checks its way too: it waits for a machine that is in
+  it. A machine's own arm and body don't stop each other, and the job
+  pegs and trees aren't solid.
 - **The ground resists a buried bucket** (`BucketSoil.freedom`). Every arm
   joint, the swing and the tracks are slowed by how hard it is to push the
   bucket through the ground in the direction that motion would move it. Teeth
@@ -280,6 +288,7 @@ godot --headless --path . -s res://tests/test_tipping.gd
 godot --headless --path . -s res://tests/test_native_bridge.gd
 godot --headless --path . -s res://tests/test_dig_resistance.gd
 godot --headless --path . -s res://tests/test_weight.gd
+godot --headless --path . -s res://tests/test_solids.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario

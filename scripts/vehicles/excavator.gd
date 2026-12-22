@@ -242,6 +242,7 @@ func _physics_process(delta: float) -> void:
 		i_bucket = Controls.axis("bucket_curl", "bucket_dump")
 		i_blade = Controls.axis("blade_down", "blade_up")
 	var stops := 0
+	var was: Array[float] = [slew, boom, stick, bucket]
 	if tipped_over:
 		_stop_joints()
 	else:
@@ -259,6 +260,7 @@ func _physics_process(delta: float) -> void:
 				[bucket, i_bucket, bucket_min, bucket_max]]:
 			if (pair[1] > 0.1 and pair[0] >= pair[3]) or (pair[1] < -0.1 and pair[0] <= pair[2]):
 				stops += 1
+	_settle_joints([&"slew", &"boom", &"stick", &"bucket"], was, [_j_slew, _j_boom, _j_stick, _j_bucket])
 	# The tracks take a moment to get twenty tonnes going, and to stop it.
 	# Turning flips when reversing (keyboard feel).
 	turn *= 1.0 if drive >= 0.0 else -1.0
@@ -328,19 +330,34 @@ func _drive(travel: float, spin: float, delta: float) -> void:
 		return
 	var yaw := _yaw + deg_to_rad(turn_speed_deg) * spin * delta
 	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
-	if not _try_move(global_position + fwd * travel * drive_speed * delta, yaw, blend):
-		_travel = 0.0
-		_spin = 0.0
+	var ahead := global_position + fwd * travel * drive_speed * delta
+	if not _try_move(ahead, yaw, blend):
+		# Up against something: it may still turn on the spot or go straight.
+		if bumped and travel != 0.0 and spin != 0.0:
+			if _try_move(global_position, yaw, blend):
+				_travel = 0.0
+			elif _try_move(ahead, _yaw, blend):
+				_spin = 0.0
+			else:
+				_travel = 0.0
+				_spin = 0.0
+		else:
+			_travel = 0.0
+			_spin = 0.0
 	_track_phase += travel * drive_speed * delta / (track_height * 0.33)
 	for w in _track_wheels:
 		w.rotation.x = -_track_phase
 
 
-func _apply_joints() -> void:
+func _pose_arm() -> void:
 	_house.rotation.y = deg_to_rad(slew)
 	_boom.rotation.x = deg_to_rad(boom)
 	_stick.rotation.x = deg_to_rad(stick)
 	_bucket.rotation.x = deg_to_rad(bucket)
+
+
+func _apply_joints() -> void:
+	_pose_arm()
 	if _blade:
 		_blade.position.y = blade_height
 	var f := clampf(bucket_soil.fill / bucket_capacity, 0.0, 1.2)
@@ -445,6 +462,9 @@ func _build_rig() -> void:
 	_box(_undercarriage, Vector3(track_gauge - track_width, 0.22 * u, track_length * 0.55),
 			Vector3(0.0, track_height * 0.55, 0.0), dark)
 	_cyl(_undercarriage, 0.38 * u, 0.12 * u, Vector3(0.0, track_height + 0.03 * u, 0.0), dark, false)
+	_solid(_undercarriage, Vector3(track_gauge + track_width, track_height, track_length),
+			Vector3(0.0, track_height * 0.5, 0.0))
+	solid_reach = boom_length + stick_length + bucket_length + house_length
 
 	_house = Node3D.new()
 	if blade_width > 0.0:
@@ -457,6 +477,7 @@ func _build_blade(yellow: Material, steel: Material) -> void:
 	_blade = Node3D.new()
 	_blade.name = "Blade"
 	_blade.position = Vector3(0.0, blade_height, -track_length * 0.5 - 0.22)
+	_solid(_blade, Vector3(blade_width, 0.32, 0.1), Vector3(0.0, 0.16, 0.0))
 	_undercarriage.add_child(_blade)
 	var blade_plate := _box(_blade, Vector3(blade_width, 0.32, 0.05), Vector3(0.0, 0.16, 0.0), yellow)
 	blade_plate.rotation.x = deg_to_rad(-12.0)
@@ -487,6 +508,9 @@ func _build_house(u: float, yellow: Material, dark: Material, steel: Material, c
 	var cab_z := -0.02 * u
 	var cab_h := cab_height
 	var cab_d := 0.8 * u
+	_solid(_house, Vector3(house_width, base_h + 0.25 * u, house_length),
+			Vector3(0.0, (base_h + 0.25 * u) * 0.5, 0.05 * u))
+	_solid(_house, Vector3(cab_w, cab_h, cab_d), Vector3(cab_x, base_h + cab_h * 0.5, cab_z))
 	_box(_house, Vector3(cab_w, 0.05 * u, cab_d), Vector3(cab_x, base_h + cab_h, cab_z), yellow)
 	for px in [-1.0, 1.0]:
 		for pz in [-1.0, 1.0]:
@@ -514,6 +538,7 @@ func _build_house(u: float, yellow: Material, dark: Material, steel: Material, c
 	_boom.add_child(seg1)
 	var seg1_len := boom_length * bend / cos(deg_to_rad(18.0))
 	_box(seg1, Vector3(0.14 * u, 0.16 * u, seg1_len), Vector3(0.0, 0.0, -seg1_len * 0.5), yellow)
+	_solid(seg1, Vector3(0.14 * u, 0.16 * u, seg1_len), Vector3(0.0, 0.0, -seg1_len * 0.5), true)
 	_cyl(_boom, 0.07 * u, 0.2 * u, Vector3.ZERO, steel)
 	_stick = Node3D.new()
 	_stick.name = "Stick"
@@ -525,6 +550,9 @@ func _build_house(u: float, yellow: Material, dark: Material, steel: Material, c
 	var s2_vec := tip - s2_start
 	var s2 := _box(_boom, Vector3(0.13 * u, 0.15 * u, s2_vec.length()), s2_start + s2_vec * 0.5, yellow)
 	s2.basis = Basis.looking_at(s2_vec, Vector3.UP)
+	_solid(_boom, Vector3(0.13 * u, 0.15 * u, s2_vec.length()), s2.position, true, s2.basis)
+	_solid(_stick, Vector3(0.11 * u, 0.13 * u, stick_length + 0.2 * u),
+			Vector3(0.0, 0.0, -stick_length * 0.5 + 0.1 * u), true)
 	_cyl(_stick, 0.065 * u, 0.2 * u, Vector3.ZERO, steel)
 	_box(_stick, Vector3(0.11 * u, 0.13 * u, stick_length + 0.2 * u), Vector3(0.0, 0.0, -stick_length * 0.5 + 0.1 * u), yellow)
 	_bucket = Node3D.new()
@@ -533,6 +561,8 @@ func _build_house(u: float, yellow: Material, dark: Material, steel: Material, c
 	_stick.add_child(_bucket)
 	_cyl(_bucket, 0.05 * u, 0.16 * u, Vector3.ZERO, steel)
 	_build_bucket_mesh(_bucket, dark, steel, u)
+	_solid(_bucket, Vector3(bucket_width, bucket_length * 0.55, bucket_length),
+			Vector3(0.0, bucket_length * 0.275, -bucket_length * 0.5), true)
 
 	# Hydraulic rams: barrel + chrome rod drawn between two anchor points.
 	# The boom ram's rod end pins to a lug under the first (raised) boom
