@@ -219,7 +219,7 @@ func _build() -> void:
 	var lm := BoxMesh.new()
 	lm.size = Vector3(bx - 0.02, 1.0, bz - 0.02)
 	_load_mesh.mesh = lm
-	_load_mesh.material_override = _m(Color(0.5, 0.37, 0.24))
+	_load_mesh.material_override = SoilLook.load_material()
 	_load_mesh.set_meta("keep", true)
 	add_child(_load_mesh)
 	_update_load_visual()

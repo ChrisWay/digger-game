@@ -1,13 +1,32 @@
 shader_type spatial;
-// Terrain surface: colour comes from the per-vertex soil colour (material,
-// loose vs native, grass) and gets procedural grain so close-up ground reads
-// as soil rather than flat paint. Everything is computed from world
-// position, so it stays put while the mesh is rebuilt.
+// Terrain surface. Each vertex gives the soil's colour, how much grass still
+// grows on it (alpha), how lumpy that soil is (UV.x) and how loose (UV.y).
+// Bumps, crumbs and grass blades come from two tiling detail textures (see
+// SoilLook), placed by world position, so they stay put while the mesh is
+// rebuilt.
+//
+// Chunks near the camera also have their soil in a texture (one layer per
+// chunk). It is sampled a little off to the side, by a random amount, so where
+// two soils meet the edge is ragged instead of following the grid.
 
 render_mode diffuse_burley;
 
-uniform float grain_scale = 9.0;
-uniform float grain_strength = 0.22;
+// Slope of the bumps in red and green, height in blue.
+uniform sampler2D lumps_tex : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform sampler2D grain_tex : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform float lumps_scale = 0.75;  // tiles per metre
+uniform float grain_scale = 1.9;
+uniform vec3 grass_dark = vec3(0.012, 0.028, 0.004);
+uniform vec3 grass_light = vec3(0.12, 0.2, 0.035);
+uniform vec3 grass_dry = vec3(0.21, 0.19, 0.05);
+uniform sampler2DArray soil_tex : filter_linear, repeat_disable;  // colour, grass
+uniform sampler2DArray lump_tex : filter_linear, repeat_disable;  // lumpiness, looseness
+uniform float chunk_cells = 64.0;
+uniform float cell_size = 0.125;
+uniform float ragged = 0.11; // m
+// This chunk's layer in those, or -1 if it isn't in them.
+instance uniform int layer = -1;
+instance uniform vec2 chunk_corner = vec2(0.0);
 uniform float patch_scale = 0.35;
 uniform float patch_strength = 0.12;
 // 0 dry .. 1 soaked: wet soil is darker and shinier.
@@ -26,6 +45,7 @@ uniform float grade_step = 0.25;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
+varying vec2 chunk_pos;  // cells from the chunk's corner
 
 float hash(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -93,36 +113,96 @@ vec4 grade_tint() {
 	return t;
 }
 
+// Soil colours are given in sRGB.
+vec3 to_linear(vec3 c) {
+	return mix(pow((c + vec3(0.055)) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045)));
+}
+
 void vertex() {
-	// Vertex colours are authored in sRGB.
-	vec3 c = COLOR.rgb;
-	COLOR.rgb = mix(pow((c + vec3(0.055)) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045)));
+	// Vertices line up with the texture's samples, counted from x = z = 0.
+	chunk_pos = VERTEX.xz / cell_size - chunk_corner;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
+// A detail texture on the ground (seen from above) and on steep faces (seen
+// from the side). Returns the bumps as a world-space tilt for the normal
+// (xyz) and their height (w).
+vec4 detail(sampler2D tex, float scale, vec3 w, vec3 pdx, vec3 pdy) {
+	vec3 p = world_pos * scale;
+	pdx *= scale;
+	pdy *= scale;
+	vec4 sum = vec4(0.0);
+	if (w.y > 0.02) {
+		vec3 t = textureGrad(tex, p.xz, pdx.xz, pdy.xz).rgb;
+		sum += vec4(t.r * 2.0 - 1.0, 0.0, t.g * 2.0 - 1.0, t.b) * w.y;
+	}
+	if (w.x > 0.02) {
+		vec3 t = textureGrad(tex, p.zy, pdx.zy, pdy.zy).rgb;
+		sum += vec4(0.0, t.g * 2.0 - 1.0, t.r * 2.0 - 1.0, t.b) * w.x;
+	}
+	if (w.z > 0.02) {
+		vec3 t = textureGrad(tex, p.xy, pdx.xy, pdy.xy).rgb;
+		sum += vec4(t.r * 2.0 - 1.0, t.g * 2.0 - 1.0, 0.0, t.b) * w.z;
+	}
+	return sum;
+}
+
 void fragment() {
-	// Triplanar-ish: steep faces use the vertical planes so cut walls show
-	// horizontal banding instead of stretched noise.
-	vec3 n = abs(world_normal);
-	float top = fbm(world_pos.xz * grain_scale);
-	float side_x = fbm(vec2(world_pos.z * grain_scale, world_pos.y * grain_scale * 2.5));
-	float side_z = fbm(vec2(world_pos.x * grain_scale, world_pos.y * grain_scale * 2.5));
-	vec3 w = pow(n, vec3(4.0));
+	vec3 n = normalize(world_normal);
+	vec3 w = pow(abs(n), vec3(4.0));
 	w /= (w.x + w.y + w.z);
-	float grain = side_x * w.x + top * w.y + side_z * w.z;
+	vec3 pdx = dFdx(world_pos);
+	vec3 pdy = dFdy(world_pos);
 	float patches = fbm(world_pos.xz * patch_scale);
-	vec3 base = COLOR.rgb;
-	base *= 1.0 + (grain - 0.5) * grain_strength * 2.0;
-	base *= 1.0 + (patches - 0.5) * patch_strength * 2.0;
-	base *= mix(1.0, 0.55, wetness);
+	vec4 grain = detail(grain_tex, grain_scale, w, pdx, pdy);
+	vec4 lumps = detail(lumps_tex, lumps_scale, w, pdx, pdy);
+
+	vec4 ground = COLOR;
+	vec2 kind = UV;
+	if (layer >= 0) {
+		vec2 off = vec2(grain.w, texture(grain_tex, world_pos.zx * 0.7).b) - 0.5;
+		off += (vec2(lumps.w, texture(lumps_tex, world_pos.zx * 0.6).b) - 0.5) * 1.2;
+		// None at the chunk's edge, where the next chunk takes over.
+		vec2 room = min(chunk_pos, chunk_cells - chunk_pos);
+		off *= 2.0 * ragged / cell_size * smoothstep(0.0, 2.0, min(room.x, room.y));
+		off *= mix(0.4, 1.0, w.y);  // a little goes a long way down a wall
+		vec3 at = vec3((chunk_pos + off + 0.5) / (chunk_cells + 1.0), float(layer));
+		ground = texture(soil_tex, at);
+		kind = texture(lump_tex, at).rg;
+	}
+	ground.rgb = to_linear(ground.rgb);
+
+	// Bare soil: lumps with dark gaps where it is loose, fine grain all over.
+	float lumpy = kind.x * mix(0.4, 1.0, kind.y);
+	vec3 soil = ground.rgb;
+	soil *= 1.0 + (grain.w - 0.5) * 0.75;
+	soil *= mix(1.0, 0.3 + 1.05 * lumps.w, lumpy);
+	soil *= 1.0 + (patches - 0.5) * patch_strength * 2.0;
+	vec3 tilt = grain.xyz * 0.45 + lumps.xyz * 1.8 * lumpy;
+	soil *= mix(1.0, 0.55, wetness);
+
+	// Grass: clumps of light and dark blades, drier in patches. It ends in a
+	// ragged edge instead of fading into the soil.
+	float blades = texture(grain_tex, world_pos.xz * vec2(3.1, 2.3)).b;
+	float tufts = texture(lumps_tex, world_pos.zx * 0.37).b;
+	float dry = smoothstep(0.42, 0.75, fbm(world_pos.xz * 0.11 + 7.0));
+	vec3 grass = mix(grass_dark, grass_light, clamp(blades * 1.5 - 0.45 + (tufts - 0.5) * 0.3, 0.0, 1.0));
+	grass = mix(grass, grass_dry, dry * 0.35 * blades);
+	grass *= 1.0 + (patches - 0.5) * patch_strength * 3.0;
+	grass *= mix(1.0, 0.7, wetness);
+	float g = smoothstep(0.42, 0.58, ground.a + (blades - 0.5) * 0.6 * step(ground.a, 0.99));
+
+	vec3 base = mix(soil, grass, g);
+	tilt = mix(tilt, grain.xyz * 0.9, g);
+	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n + tilt), 0.0)).xyz);
 	if (grade_enabled) {
-		vec4 g = grade_tint();
-		base = mix(base, g.rgb, g.a);
+		vec4 t = grade_tint();
+		base = mix(base, t.rgb, t.a);
 		// A little glow so the colours still read in the pit's shadow.
-		EMISSION = g.rgb * g.a * 0.12;
+		EMISSION = t.rgb * t.a * 0.12;
 	}
 	ALBEDO = base;
-	ROUGHNESS = mix(0.92 + 0.08 * grain, 0.6 + 0.2 * grain, wetness);
-	SPECULAR = mix(0.3, 0.45, wetness);
+	ROUGHNESS = mix(0.95, mix(0.45, 0.8, grain.w), wetness * (1.0 - g * 0.6));
+	SPECULAR = mix(0.2, 0.45, wetness);
 }

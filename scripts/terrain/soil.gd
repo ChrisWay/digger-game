@@ -34,6 +34,11 @@ const LOOSE_DIG_STRENGTH := 0.18
 const SWELL: Array[float] = [0.25, 0.3, 0.12, 0.12]
 ## Bulk density, tonnes per m^3 (loose).
 const DENSITY: Array[float] = [1.3, 1.7, 1.6, 1.8]
+## How lumpy each material breaks up, 0 (runs like sugar) to 1 (big clods). Only
+## for looks.
+const LUMPS: Array[float] = [0.6, 1.0, 0.1, 0.55]
+## How much dust each material makes when it is dry, 0 to 1. Only for looks.
+const DUST: Array[float] = [0.8, 0.5, 0.7, 0.5]
 const COLOR_LOOSE: Array[Color] = [
 	Color(0.36, 0.26, 0.17),
 	Color(0.62, 0.36, 0.2),

@@ -18,6 +18,7 @@ func _ready() -> void:
 			machines.append(c)
 			_starts.append(c.global_transform)
 	$SoilParticles.audio = $MachineAudio
+	$SoilParticles.dust = $SoilDust
 	hud.job_board = job_board
 	_activate(machines[0])
 	_set_mode(OrbitCamera.Mode.FOLLOW)

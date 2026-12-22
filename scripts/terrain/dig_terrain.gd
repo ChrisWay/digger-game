@@ -27,6 +27,9 @@ extends Node3D
 ## hiding the seams). Each chunk has its own HeightMapShape3D for collision.
 
 signal terrain_changed
+## Loose soil is sliding at [param pos] (world space): it moved by [param drop]
+## metres this frame. Only a few random spots on each slide are reported.
+signal soil_slid(pos: Vector3, drop: float, material: int)
 
 ## Number of cells along each side. Vertices = cells + 1.
 @export var cells: int = 384
@@ -43,6 +46,8 @@ signal terrain_changed
 		moisture = clampf(v, 0.0, 1.0)
 		if terrain_material is ShaderMaterial:
 			(terrain_material as ShaderMaterial).set_shader_parameter("wetness", moisture)
+		if _clod_material:
+			_clod_material.set_shader_parameter("wetness", moisture)
 		if absf(moisture - _applied_moisture) >= 0.04 or (moisture != _applied_moisture and (moisture == 0.0 or moisture == 1.0)):
 			_apply_moisture()
 ## Topsoil thickness, metres.
@@ -94,6 +99,9 @@ signal terrain_changed
 ## Camera distances (m) beyond which chunks drop to 1/2, 1/4 and 1/8 detail.
 @export var lod_distances := PackedFloat32Array([24.0, 48.0, 96.0])
 @export var terrain_material: Material
+## Clods and stones scattered over loose soil near the camera, per grid cell.
+## 0 turns them off.
+@export_range(0.0, 4.0) var clods_per_cell: float = 1.5
 
 var verts_per_side: int
 var height := PackedFloat32Array() ## total surface height per vertex
@@ -130,6 +138,13 @@ var _chunk_lod := PackedInt32Array()     ## detail level each chunk is built at
 var _lod_indices: Array[PackedInt32Array] = []
 var _chunk_shapes: Array[HeightMapShape3D] = []
 var _body: StaticBody3D
+## The soil of each chunk near the camera, for the shaders: one layer a chunk.
+var _soil_tex: Texture2DArray  ## colour, and grass cover in alpha
+var _lump_tex: Texture2DArray  ## lumpiness and looseness (see [constant Soil.LUMPS])
+var _height_tex: Texture2DArray
+var _clods := {}  ## chunk index -> its MultiMeshInstance3D
+var _clod_scatter: MultiMesh
+var _clod_material: ShaderMaterial
 var _lod_timer := 0.0
 var _noise: FastNoiseLite
 var _relief: FastNoiseLite
@@ -701,7 +716,9 @@ func _physics_process(delta: float) -> void:
 	if not _active.has_area():
 		_next_region()
 	if _active.has_area():
+		var spots := _pick_spots()
 		passes = _settle_frame_native(delta, t0) if _solver else _settle_frame(delta, t0)
+		_report_slides(spots)
 	var t1 := Time.get_ticks_usec()
 	var chunks := _flush_dirty(mesh_budget_ms)
 	var t2 := Time.get_ticks_usec()
@@ -713,6 +730,28 @@ func _physics_process(delta: float) -> void:
 	for c in _pending:
 		oldest = mini(oldest, _pending[c])
 	stats_wait = _frame - oldest
+
+
+## A few random columns in the region about to settle, and their heights, for
+## [method _report_slides] to see if they moved. Empty if nobody is listening.
+func _pick_spots() -> Dictionary:
+	var spots := {}
+	if soil_slid.get_connections().is_empty():
+		return spots
+	for k in clampi(_active.get_area() / 150, 2, 12):
+		var i := _idx(_active.position.x + randi() % _active.size.x, _active.position.y + randi() % _active.size.y)
+		spots[i] = height[i]
+	return spots
+
+
+func _report_slides(spots: Dictionary) -> void:
+	for i: int in spots:
+		var drop := absf(height[i] - spots[i])
+		if drop > 0.004 and loose[i] > 0.0:
+			var x := i % verts_per_side
+			var z := i / verts_per_side
+			var pos := to_global(Vector3((x - cells * 0.5) * cell_size, height[i], (z - cells * 0.5) * cell_size))
+			soil_slid.emit(pos, drop, surface_material_at(pos))
 
 
 ## This frame's settling in C#. Each call has a fixed cost (copying the window
@@ -1198,6 +1237,8 @@ func _build_nodes() -> void:
 	if terrain_material == null:
 		var mat := ShaderMaterial.new()
 		mat.shader = preload("res://shaders/terrain.gdshader")
+		mat.set_shader_parameter("lumps_tex", SoilLook.lumps())
+		mat.set_shader_parameter("grain_tex", SoilLook.grain())
 		terrain_material = mat
 	var cpc := cells / chunk_cells
 	_body = StaticBody3D.new()
@@ -1224,6 +1265,7 @@ func _build_nodes() -> void:
 					((cz + 0.5) * chunk_cells - cells * 0.5) * cell_size)
 			_body.add_child(cs)
 			_chunk_shapes.append(shape)
+	_make_soil_textures()
 	# Shared index buffers, one per detail level: the grid plus a skirt that
 	# hangs down from the chunk's edges (both windings) to hide cracks where
 	# neighbours are drawn at a different detail.
@@ -1341,13 +1383,17 @@ func _flush_dirty(budget_ms: float = -1.0) -> int:
 
 
 func _update_chunk_collision(cx: int, cz: int) -> void:
+	_chunk_shapes[cz * (cells / chunk_cells) + cx].map_data = _chunk_heights(cx, cz)
+
+
+func _chunk_heights(cx: int, cz: int) -> PackedFloat32Array:
 	var cv := chunk_cells + 1
 	var n := verts_per_side
 	var data := PackedFloat32Array()
 	for lz in cv:
 		var start := (cz * chunk_cells + lz) * n + cx * chunk_cells
 		data.append_array(height.slice(start, start + cv))
-	_chunk_shapes[cz * (cells / chunk_cells) + cx].map_data = data
+	return data
 
 
 func _build_chunk(cx: int, cz: int) -> void:
@@ -1357,13 +1403,19 @@ func _build_chunk(cx: int, cz: int) -> void:
 	var count := cv * cv + 4 * cv
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
+	# Soil colour (with how much grass covers it in alpha), and how lumpy and
+	# how loose that soil is: see terrain.gdshader.
 	var colors := PackedColorArray()
+	var texture := PackedVector2Array()
 	verts.resize(count)
 	normals.resize(count)
 	colors.resize(count)
+	texture.resize(count)
 	var n := verts_per_side
 	var half := cells * 0.5
-	var grass_col := Color(0.2, 0.33, 0.12)
+	var lawn := Soil.COLOR_SOLID[Soil.TOPSOIL]
+	lawn.a = 1.0
+	var spoil := false
 	var k := 0
 	for lz in cv:
 		var z := cz * chunk_cells + lz * step
@@ -1380,21 +1432,33 @@ func _build_chunk(cx: int, cz: int) -> void:
 			normals[k] = nrm
 			var col: Color
 			if grass[i] == 1 and nrm.y > 0.8:
-				col = grass_col
+				col = lawn
 			else:
 				# Exposed native layer, covered by whatever loose mix is on top.
-				col = Soil.COLOR_SOLID[material_at(i, h - loose[i] - 0.01)]
+				var native := material_at(i, h - loose[i] - 0.01)
+				col = Soil.COLOR_SOLID[native]
+				var lump := Soil.LUMPS[native]
+				var free := 0.0
 				var l := loose[i]
 				if l > 1e-4:
 					var lc := Color(0, 0, 0)
 					var lt := 0.0
+					var lump_sum := 0.0
 					for m in Soil.COUNT:
-						lc += Soil.COLOR_LOOSE[m] * loose_mat[i * 4 + m]
-						lt += loose_mat[i * 4 + m]
+						var q := loose_mat[i * 4 + m]
+						if q > 0.0:  # mostly there is only one or two
+							lc += Soil.COLOR_LOOSE[m] * q
+							lt += q
+							lump_sum += Soil.LUMPS[m] * q
 					lc /= maxf(lt, 1e-9)
 					lc = lc.darkened(compaction[i] * 0.18)
-					col = col.lerp(lc, clampf(l / 0.06, 0.0, 1.0))
-				col.a = 1.0
+					var over := clampf(l / 0.06, 0.0, 1.0)
+					col = col.lerp(lc, over)
+					lump = lerpf(lump, lump_sum / maxf(lt, 1e-9), over)
+					free = over * (1.0 - compaction[i])
+					spoil = true
+				col.a = 0.0
+				texture[k] = Vector2(lump, free)
 			colors[k] = col
 			k += 1
 	# Skirt vertices: copies of the edge vertices, dropped down.
@@ -1405,21 +1469,113 @@ func _build_chunk(cx: int, cz: int) -> void:
 			verts[k] = verts[src] - drop
 			normals[k] = normals[src]
 			colors[k] = colors[src]
+			texture[k] = texture[src]
 			k += 1
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = texture
 	arrays[Mesh.ARRAY_INDEX] = _lod_indices[_chunk_lod[c]]
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(0, terrain_material)
+	_update_soil_textures(cx, cz, colors, texture, spoil)
 	_chunks[c].mesh = mesh
 	# Only full-detail chunks near the camera cast shadows: gentle distant
 	# ground barely shows them, and each caster costs a draw per cascade.
 	_chunks[c].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _chunk_lod[c] == 0 \
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Gives the shader the soil of a chunk near the camera as textures (see
+## terrain.gdshader), from what its mesh was just built from. Chunks further
+## away, at lower detail, only have it per vertex. If there is any
+## [param spoil] in it, clods are scattered over that.
+func _update_soil_textures(cx: int, cz: int, colors: PackedColorArray, texture: PackedVector2Array,
+		spoil: bool) -> void:
+	var c := cz * (cells / chunk_cells) + cx
+	var near := _chunk_lod[c] == 0 and _soil_tex != null
+	_chunks[c].set_instance_shader_parameter("layer", c if near else -1)
+	if _clods.has(c):
+		_clods[c].visible = near and spoil
+	if not near:
+		return
+	var cv := chunk_cells + 1
+	var soil := Image.create_from_data(cv, cv, false, Image.FORMAT_RGBAF, colors.slice(0, cv * cv).to_byte_array())
+	soil.convert(Image.FORMAT_RGBA8)
+	_soil_tex.update_layer(soil, c)
+	var lump := Image.create_from_data(cv, cv, false, Image.FORMAT_RGF, texture.slice(0, cv * cv).to_byte_array())
+	lump.convert(Image.FORMAT_RG8)
+	_lump_tex.update_layer(lump, c)
+	if not spoil or clods_per_cell <= 0.0:
+		return
+	_height_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RF,
+			_chunk_heights(cx, cz).to_byte_array()), c)
+	if not _clods.has(c):
+		_clods[c] = _add_clods(c)
+
+
+## Lays the shared scatter of clods over chunk [param c].
+func _add_clods(c: int) -> MultiMeshInstance3D:
+	if _clod_scatter == null:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = noise_seed
+		_clod_scatter = MultiMesh.new()
+		_clod_scatter.transform_format = MultiMesh.TRANSFORM_3D
+		_clod_scatter.use_custom_data = true
+		_clod_scatter.mesh = SoilLook.clod_mesh()
+		_clod_scatter.instance_count = int(chunk_cells * chunk_cells * clods_per_cell)
+		for k in _clod_scatter.instance_count:
+			_clod_scatter.set_instance_transform(k, Transform3D.IDENTITY)
+			_clod_scatter.set_instance_custom_data(k, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+	var mi := MultiMeshInstance3D.new()
+	mi.name = "Clods_%d" % c
+	mi.multimesh = _clod_scatter
+	mi.material_override = _clod_material
+	# Clods are too small for their own shadows to be worth drawing.
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cpc := cells / chunk_cells
+	var side := chunk_cells * cell_size
+	mi.position = Vector3(c % cpc, 0.0, c / cpc) * side - Vector3(1.0, 0.0, 1.0) * get_half_extent()
+	# The shader moves them, so the engine can't tell where they are.
+	mi.custom_aabb = AABB(Vector3(0.0, floor_height, 0.0), Vector3(side, 20.0 - floor_height, side))
+	add_child(mi)
+	mi.set_instance_shader_parameter("layer", c)
+	return mi
+
+
+func _make_soil_textures() -> void:
+	var mat := terrain_material as ShaderMaterial
+	if mat == null:
+		return
+	var cpc := cells / chunk_cells
+	_soil_tex = _make_layers(Image.FORMAT_RGBA8, cpc * cpc)
+	_lump_tex = _make_layers(Image.FORMAT_RG8, cpc * cpc)
+	_height_tex = _make_layers(Image.FORMAT_RF, cpc * cpc)
+	_clod_material = ShaderMaterial.new()
+	_clod_material.shader = preload("res://shaders/clods.gdshader")
+	_clod_material.set_shader_parameter("height_tex", _height_tex)
+	_clod_material.set_shader_parameter("wetness", moisture)
+	for m: ShaderMaterial in [mat, _clod_material]:
+		m.set_shader_parameter("soil_tex", _soil_tex)
+		m.set_shader_parameter("lump_tex", _lump_tex)
+		m.set_shader_parameter("chunk_cells", float(chunk_cells))
+		m.set_shader_parameter("cell_size", cell_size)
+	for c in _chunks.size():
+		_chunks[c].set_instance_shader_parameter("chunk_corner",
+				Vector2(c % cpc, c / cpc) * chunk_cells - Vector2.ONE * cells * 0.5)
+
+
+func _make_layers(format: Image.Format, count: int) -> Texture2DArray:
+	var blank := Image.create(chunk_cells + 1, chunk_cells + 1, false, format)
+	var layers: Array[Image] = []
+	for k in count:
+		layers.append(blank)
+	var tex := Texture2DArray.new()
+	tex.create_from_images(layers)
+	return tex
 
 
 # --------------------------------------------------------------------------
