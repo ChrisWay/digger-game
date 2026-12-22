@@ -41,7 +41,11 @@ extends Machine
 @export var arm_ramp := 0.2
 @export var slew_ramp := 0.45
 
-var rear_mode := false
+var rear_mode := false:
+	set(v):
+		rear_mode = v
+		if _cab_eye:
+			_cab_eye.rotation.y = PI if v else 0.0
 var speed := 0.0
 var steer := 0.0
 
@@ -92,6 +96,7 @@ func _ready() -> void:
 	_foot_half_length = wheelbase * 0.5
 	_foot_half_width = axle_track * 0.5
 	max_climb_deg = 28.0
+	wheeled = true
 	compaction_per_pass = 0.22
 	operating_mass = 8000.0
 	rock_hz = 1.7
@@ -121,6 +126,10 @@ func _ready() -> void:
 
 func primary_bucket() -> BucketSoil:
 	return hoe_soil if rear_mode else loader_soil
+
+
+func primary_bucket_node() -> Node3D:
+	return _hoe_bucket if rear_mode else _loader_bucket
 
 
 func _contacts() -> Array:
@@ -175,6 +184,26 @@ func status_text() -> String:
 	return "Seat: rear (backhoe)" if rear_mode else "Seat: front (loader)  %.0f km/h" % absf(speed * 3.6)
 
 
+func _pose_names() -> Array[StringName]:
+	return [&"rear_mode", &"steer", &"lift", &"tilt", &"slew", &"boom", &"stick", &"bucket", &"_stab_extend"]
+
+
+## True once the stabilisers are down and the backhoe can dig.
+func braced() -> bool:
+	return rear_mode and _stab_extend > 0.95
+
+
+func control_layout() -> Array[Dictionary]:
+	var seat := {"title": "Seat", "up": ["swap_seat", "swivel"]}
+	if rear_mode:
+		var out := arm_layout()
+		out.append(seat)
+		return out
+	return [travel_layout("Drive"),
+			{"title": "Loader", "up": ["boom_up", "lift"], "down": ["boom_down", "lower"],
+				"left": ["bucket_curl", "curl"], "right": ["bucket_dump", "dump"]}, seat]
+
+
 func help_text() -> String:
 	if rear_mode:
 		return """Backhoe     ← / → slew   ↑ / ↓ stick out / in
@@ -194,7 +223,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			return  # stop before swivelling
 		rear_mode = not rear_mode
 		speed = 0.0
-		_cab_eye.rotation.y = PI if rear_mode else 0.0
 
 
 func _physics_process(delta: float) -> void:

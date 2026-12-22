@@ -59,6 +59,9 @@ var hydraulic_flow := 0.0
 var relief_valve := 0.0
 var _cab_eye: Node3D
 var _cylinders: Array = []
+var _start_pose := {}
+## Driven with a throttle and steering rather than a pair of tracks.
+var wheeled := false
 ## Ground contact footprint used by [method _follow_ground].
 var _foot_half_length := 0.8
 var _foot_half_width := 0.5
@@ -132,6 +135,21 @@ const MAX_ROCK := deg_to_rad(1.5)
 const TIPPED_REST := deg_to_rad(80.0)
 
 
+## The two joysticks of an excavator, in the ISO layout.
+static func arm_layout() -> Array[Dictionary]:
+	return [
+		{"title": "Left stick", "up": ["stick_out", "stick out"], "down": ["stick_in", "stick in"],
+				"left": ["slew_left", "swing"], "right": ["slew_right", "swing"]},
+		{"title": "Right stick", "up": ["boom_up", "boom up"], "down": ["boom_down", "boom down"],
+				"left": ["bucket_curl", "curl"], "right": ["bucket_dump", "dump"]},
+	]
+
+
+static func travel_layout(title: String) -> Dictionary:
+	return {"title": title, "up": ["drive_forward", "forward"], "down": ["drive_back", "back"],
+			"left": ["turn_left", "left"], "right": ["turn_right", "right"]}
+
+
 func _ready() -> void:
 	add_to_group(SolidBox.MOVING)
 	_terrain = get_node(terrain_path) as DigTerrain
@@ -141,6 +159,11 @@ func _ready() -> void:
 
 ## The bucket whose load the HUD shows (null if none).
 func primary_bucket() -> BucketSoil:
+	return null
+
+
+## The node [method primary_bucket] is on.
+func primary_bucket_node() -> Node3D:
 	return null
 
 
@@ -827,6 +850,30 @@ func teleport(pos: Vector3, yaw_rad: float) -> void:
 	_yaw = yaw_rad
 	_follow_ground(1.0)
 	_reset_motion()
+
+
+## Names of the properties that make up the machine's pose and settings, for
+## [method remember_pose]. Subclasses override this.
+func _pose_names() -> Array[StringName]:
+	return []
+
+
+## Notes the joint angles now, for [method reset_pose] to go back to.
+func remember_pose() -> void:
+	for n in _pose_names():
+		_start_pose[n] = get(n)
+
+
+func reset_pose() -> void:
+	for n in _start_pose:
+		set(n, _start_pose[n])
+
+
+## The machine's controls as joysticks and levers, for the control diagram:
+## [code]{"title", "up", "down", "left", "right"}[/code], where each direction is
+## [action, caption] or missing.
+func control_layout() -> Array[Dictionary]:
+	return []
 
 
 func _follow_ground(blend: float) -> void:

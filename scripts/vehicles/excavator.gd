@@ -168,6 +168,10 @@ func primary_bucket() -> BucketSoil:
 	return bucket_soil
 
 
+func primary_bucket_node() -> Node3D:
+	return _bucket
+
+
 func _contacts() -> Array:
 	var out := []
 	for side in [-1.0, 1.0]:
@@ -200,6 +204,18 @@ func _support_polygon() -> PackedVector2Array:
 	var l := track_length * 0.5
 	var w := track_gauge * 0.5 + track_width * 0.5
 	return PackedVector2Array([Vector2(-w, -l), Vector2(w, -l), Vector2(w, l), Vector2(-w, l)])
+
+
+func _pose_names() -> Array[StringName]:
+	return [&"slew", &"boom", &"stick", &"bucket", &"blade_height"]
+
+
+func control_layout() -> Array[Dictionary]:
+	var out: Array[Dictionary] = [travel_layout("Tracks")]
+	out.append_array(arm_layout())
+	if blade_width > 0.0:
+		out.append({"title": "Blade", "up": ["blade_up", "raise"], "down": ["blade_down", "lower"]})
+	return out
 
 
 func help_text() -> String:

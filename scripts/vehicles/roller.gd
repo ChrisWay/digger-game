@@ -46,6 +46,7 @@ func _ready() -> void:
 	_foot_half_length = wheelbase * 0.5
 	_foot_half_width = drum_width * 0.5
 	max_climb_deg = 25.0
+	wheeled = true
 	operating_mass = 7000.0
 	compaction_per_pass = static_compaction
 	_build_rig()
@@ -74,6 +75,14 @@ func get_focus_point() -> Vector3:
 
 func status_text() -> String:
 	return "Vibration %s  %.1f km/h" % ["ON" if vibrating else "off", absf(speed * 3.6)]
+
+
+func _pose_names() -> Array[StringName]:
+	return [&"steer", &"speed", &"vibrating"]
+
+
+func control_layout() -> Array[Dictionary]:
+	return [travel_layout("Drive"), {"title": "Drum", "up": ["swap_seat", "vibrate"]}]
 
 
 func help_text() -> String:

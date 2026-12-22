@@ -51,6 +51,17 @@ func _physics_process(delta: float) -> void:
 			completed.emit(self)
 
 
+## Whether the work so far is good enough for the level's quality star, and
+## what that star asks for (see [Career]). Tipping a machine over always
+## loses it.
+func clean() -> bool:
+	return true
+
+
+func clean_goal() -> String:
+	return "Don't tip the machine over"
+
+
 ## Short status line, e.g. "62% at depth · 3 cells over-dug".
 func detail() -> String:
 	return ""
