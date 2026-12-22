@@ -29,13 +29,16 @@ class MockSolver:
 		scratch.loose_mat.resize(n * n * 4)
 		scratch.grass.resize(n * n)
 		scratch.sand_mask.resize(n * n)
+		scratch._slide_speed.resize(n * n)
+		scratch._slide_stamp.resize(n * n)
+		scratch._slide_stamp.fill(-1000)
 		scratch.moisture = template.moisture
 		scratch._update_repose()
 
-	func Configure(_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k) -> void:
+	func Configure(_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n) -> void:
 		pass
 
-	func Run(win: Rect2i, active: Rect2i, max_passes: int, h, l, m, c, t, g, o, s) -> Array:
+	func Run(win: Rect2i, active: Rect2i, max_passes: int, dt: float, clock: int, h, l, m, c, t, g, o, s) -> Array:
 		calls += 1
 		# Same repose angles as the terrain (Configure's job in C#).
 		scratch._tan_loose = source._tan_loose.duplicate()
@@ -67,7 +70,8 @@ class MockSolver:
 			var a: Rect2i = scratch._active
 			if a.position.x < x0 or a.position.y < z0 or a.end.x > x1 or a.end.y > z1:
 				break
-			scratch._settle_step()
+			scratch._slide_clock = clock
+			scratch._settle_step(dt, dt * max_passes)
 			passes += 1
 		var changed := PackedInt32Array()
 		for z in win.size.y:
@@ -126,15 +130,19 @@ func _process(_d: float) -> bool:
 	print("C# bridge: windows in, results back")
 	var ref_t = _make()
 	_scenario(ref_t)
-	ref_t.settle_fully()
 	var t = _make()
+	# No time limits, so both do the same passes however busy the computer is.
+	ref_t.settle_budget_ms = 1000.0
+	t.settle_budget_ms = 1000.0
 	var mock := MockSolver.new(t)
 	t._solver = mock
 	_scenario(t)
-	var v0: float = t.total_volume()
+	var v0: float = t.soil_volume()
 	# A few frames through the per-frame path, then the rest in one go.
 	for k in 5:
+		ref_t._physics_process(0.016)
 		t._physics_process(0.016)
+	ref_t.settle_fully()
 	t.settle_fully()
 	_check(mock.calls >= 2, "settled through the bridge (%d solver calls)" % mock.calls)
 	var worst := 0.0
@@ -142,7 +150,7 @@ func _process(_d: float) -> bool:
 		worst = maxf(worst, absf(t.height[i] - ref_t.height[i]))
 		worst = maxf(worst, absf(t.loose[i] - ref_t.loose[i]))
 	_check(worst < 1e-6, "same ground as settling directly (max difference %.7f m)" % worst)
-	_check(absf(t.total_volume() - v0) < 1e-4, "volume conserved")
+	_check(absf(t.soil_volume() - v0) < 1e-4, "no soil lost or gained")
 	_check(not t.is_settling(), "at rest")
 	if _failures == 0:
 		print("ALL TESTS PASSED")

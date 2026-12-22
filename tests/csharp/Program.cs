@@ -78,7 +78,8 @@ static class Program
     }
 
     /// The game's way: cut a window around the active region, settle, copy back.
-    static int RunWindowed(SettleParams p, State s, float[] orig, byte[] sand, ref GridRect active, int passesWanted)
+    static int RunWindowed(SettleParams p, State s, float[] orig, byte[] sand, ref GridRect active, int passesWanted,
+        double dt = 0.0, int clock = 0)
     {
         int n = p.Cells + 1, done = 0;
         var terrain = new GridRect(0, 0, n, n);
@@ -103,7 +104,8 @@ static class Program
                 Array.Copy(sand, src, win.SandMask, dst, wr.W);
             }
             var before = SettleCore.Snapshot(win);
-            int got = SettleCore.Run(p, win, ref active, out GridRect dirty, Math.Min(10, passesWanted - done));
+            int got = SettleCore.Run(p, win, ref active, out GridRect dirty, Math.Min(10, passesWanted - done),
+                dt, clock);
             done += Math.Max(got, 1);
             // Copy back only the cells that changed, as the game does.
             foreach (int k in SettleCore.Changed(win, dirty, before))
@@ -130,6 +132,9 @@ static class Program
         p.SandTop = r.ReadSingle(); p.SandBottom = r.ReadSingle();
         for (int m = 0; m < 4; m++) p.TanLoose[m] = r.ReadSingle();
         for (int m = 0; m < 4; m++) p.TanSolid[m] = r.ReadSingle();
+        for (int m = 0; m < 4; m++) p.Swell[m] = r.ReadSingle();
+        p.SlideAccel = r.ReadSingle(); p.SlideStart = r.ReadSingle(); p.SlideMax = r.ReadSingle();
+        p.SlideLayer = r.ReadSingle(); p.SlideRestFrames = r.ReadInt32();
         p.Finish();
         var active0 = new GridRect(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
         int n = (p.Cells + 1) * (p.Cells + 1);
@@ -140,6 +145,8 @@ static class Program
         var mid = State.Read(r, n);
         int restPasses = r.ReadInt32();
         var rest = State.Read(r, n);
+        int slideFrames = r.ReadInt32();
+        var sliding = State.Read(r, n);
 
         Console.WriteLine("C# settling solver vs GDScript");
         var s = before.Clone();
@@ -156,10 +163,24 @@ static class Program
         var t1 = MaterialTotals(s);
         double collapsed = 0, drift = 0;
         for (int m = 0; m < 4; m++) collapsed += t1[m] - t0[m];
+        // Soil as it was in the ground: broken-off walls bulk up, but none is made or lost.
         double h0 = 0, h1 = 0;
-        for (int i = 0; i < n; i++) { h0 += before.Height[i]; h1 += s.Height[i]; }
-        drift = Math.Abs(h1 - h0) * p.CellSize * p.CellSize;
-        Check(drift < 1e-3, $"volume conserved (drift {drift:E1} m3, {collapsed * p.CellSize * p.CellSize:F3} m3 of wall collapsed)");
+        for (int i = 0; i < n; i++)
+        {
+            h0 += (double)before.Height[i] - before.Loose[i];
+            h1 += (double)s.Height[i] - s.Loose[i];
+        }
+        drift = Math.Abs(h1 - h0 + collapsed) * p.CellSize * p.CellSize;
+        Check(drift < 1e-3, $"soil conserved (drift {drift:E1} m3, {collapsed * p.CellSize * p.CellSize:F3} m3 of wall collapsed)");
+
+        Console.WriteLine("sliding at speed");
+        var sl = before.Clone();
+        var al = active0;
+        for (int frame = 1; frame <= slideFrames; frame++)
+            RunWindowed(p, sl, orig, sand, ref al, 4, 1.0 / 240.0, frame);
+        d = Compare(sl, sliding);
+        Check(d < 1e-4, $"after {slideFrames} frames the slide matches (max difference {d:E1} m)");
+        Check(al.HasArea, "and is still going");
 
         Console.WriteLine("windowed, like the game");
         var sw = before.Clone();

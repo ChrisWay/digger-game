@@ -80,10 +80,15 @@ func spawn(origin: Vector3, velocity: Vector3, amounts: Array[float], spread: fl
 
 
 func in_flight_volume() -> float:
-	var s := 0.0
+	return Soil.total(in_flight())
+
+
+## Loose volume of each material in flight.
+func in_flight() -> Array[float]:
+	var out: Array[float] = Soil.empty()
 	for k in _count:
-		s += _vol[k]
-	return s
+		out[_mat[k]] += _vol[k]
+	return out
 
 
 func _physics_process(delta: float) -> void:

@@ -27,7 +27,12 @@ const SOLID_REPOSE_WET_DEG: Array[float] = [55.0, 58.0, 62.0, 52.0]
 const DIG_STRENGTH: Array[float] = [0.55, 1.0, 0.45, 0.8]
 const DIG_STRENGTH_WET: Array[float] = [0.4, 0.7, 0.5, 0.8]
 const LOOSE_DIG_STRENGTH := 0.18
-## Bulk density, tonnes per m^3 (loose). For machine loads later.
+## How much more room each material takes up once it is dug, as a share of what
+## it took up in the ground: 1 m^3 of clay in the ground makes 1.3 m^3 of
+## spoil. Compacting it fully takes it back to where it was. GUESSES from
+## typical earthmoving figures (sand and gravel 10-15%, soils and clay 20-40%).
+const SWELL: Array[float] = [0.25, 0.3, 0.12, 0.12]
+## Bulk density, tonnes per m^3 (loose).
 const DENSITY: Array[float] = [1.3, 1.7, 1.6, 1.8]
 const COLOR_LOOSE: Array[Color] = [
 	Color(0.36, 0.26, 0.17),
@@ -64,6 +69,14 @@ static func empty() -> Array[float]:
 
 static func total(amounts: Array[float]) -> float:
 	return amounts[0] + amounts[1] + amounts[2] + amounts[3]
+
+
+## Volume that [param amounts] of loose soil took up in the ground.
+static func in_ground(amounts: Array[float]) -> float:
+	var v := 0.0
+	for k in COUNT:
+		v += amounts[k] / (1.0 + SWELL[k])
+	return v
 
 
 ## Index of the material with the largest share.

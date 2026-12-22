@@ -28,7 +28,8 @@ func _measure() -> float:
 	var sum := 0.0
 	for i in _cells:
 		sum += terrain.loose_mat[i * 4 + material]
-	_have = sum * terrain.cell_size * terrain.cell_size
+	# As loose material, however much driving over it has packed it.
+	_have = sum * (1.0 + Soil.SWELL[material]) * terrain.cell_size * terrain.cell_size
 	return _have / volume
 
 
