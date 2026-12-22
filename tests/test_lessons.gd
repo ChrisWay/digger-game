@@ -25,7 +25,7 @@ var phase := 0
 var phase_t := 0.0
 var memo := {}     ## whatever a lesson's driver has to remember
 var finished: Array = []
-var menu_checked := false
+var ground: Array = []  ## the site as it starts
 
 
 func _initialize() -> void:
@@ -46,6 +46,7 @@ func _physics_process(dt: float) -> bool:
 	if f == 3:
 		career = main.get_node("Career")
 		t = main.get_node("Terrain")
+		ground = [t.height.duplicate(), t.loose_mat.duplicate(), t.compaction.duplicate()]
 		career.save_path = "user://test_career_%d.cfg" % OS.get_process_id()
 		career.load_progress()
 		career.level_finished.connect(func(l, earned, unlocked): finished.append([l, earned, unlocked]))
@@ -487,6 +488,15 @@ func _check_progress() -> void:
 	# Free dig: jobs can be done for fun without touching progress.
 	main.free_dig()
 	check(career.current == null and main.job_board.level_name == "", "back in free dig")
+	check(t.height == ground[0] and t.loose_mat == ground[1] and t.compaction == ground[2],
+			"with the ground exactly as it started")
+	var stale := 0
+	var shown: Array = t._chunk_shapes.map(func(s): return s.map_data)
+	t._rebuild_all()
+	for k in shown.size():
+		if shown[k] != t._chunk_shapes[k].map_data:
+			stale += 1
+	check(stale == 0, "and drawn that way (%d stale chunks)" % stale)
 	var pad = career.level("pad")
 	pad.job.completed.emit(pad.job)
 	check(not pad.finished(), "jobs done in free dig don't count")

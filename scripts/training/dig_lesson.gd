@@ -13,6 +13,7 @@ func _init() -> void:
 	title = "Dig and dump"
 	brief = "Dig a hole and pile the spoil in the roped-off bay beside you."
 	start_pos = Vector3(-40, 0, -14)
+	view_yaw = 5.0  # the bay is off to the right
 
 
 func _build_markers() -> void:

@@ -230,7 +230,7 @@ landscape out to 900 m, which meets the site at the fence and rises into wooded
 hills, plus a site fence with a gate and a stone road on the east side for the
 tipper trucks. On site there's a welfare cabin by the gate, plus 14 m³ gravel
 and sand stockpiles. The stockpiles are real loose material you can load, and
-they are tipped again after a reset. None of the scenery is deformable.
+they are put back by a reset. None of the scenery is deformable.
 
 Each frame, settling (GDScript) and chunk rebuilds get a time budget
 (`settle_budget_ms`, `mesh_budget_ms`, 4 ms each). A big slump then takes a

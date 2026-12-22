@@ -6,7 +6,8 @@ extends Node3D
 ## trees. None of it is deformable. Heights come from
 ## [method DigTerrain.outside_height], so the ground meets the site's edge.
 ## On site: a welfare cabin by the gate and aggregate stockpiles (real loose
-## material you can load), re-tipped by [method prepare_site] after a reset.
+## material you can load), put back by [method DigTerrain.restore_ground] on a
+## reset.
 
 @export var terrain_path: NodePath
 ## How far the landscape reaches from the centre (m).
@@ -33,7 +34,7 @@ func _ready() -> void:
 	prepare_site()
 
 
-## Tips the aggregate stockpiles (on start and after a site reset).
+## Tips the aggregate stockpiles.
 func prepare_site() -> void:
 	var half := _terrain.get_half_extent()
 	var piles := [[Soil.GRAVEL, Vector3(half - 9.0, 0, gate_z + 12.0)],

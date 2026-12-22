@@ -23,6 +23,7 @@ func _ready() -> void:
 			machines.append(c)
 			_starts.append(c.global_transform)
 			c.remember_pose()
+	terrain.save_ground()
 	$SoilParticles.audio = $MachineAudio
 	$SoilParticles.dust = $SoilDust
 	hud.job_board = job_board
@@ -74,8 +75,7 @@ func free_dig() -> void:
 
 ## Puts the ground, the machines and the truck back as they started.
 func reset_site() -> void:
-	terrain.reset_terrain()
-	$Scenery.prepare_site()
+	terrain.restore_ground()
 	tool.empty_bucket()
 	for k in machines.size():
 		machines[k].empty_buckets()
