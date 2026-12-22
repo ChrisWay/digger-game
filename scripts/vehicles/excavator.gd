@@ -101,6 +101,7 @@ func _ready() -> void:
 	bucket_soil.mouth_local = Vector3.DOWN
 	bucket_soil.lip_local = Vector3(0.0, -0.08, -bucket_length * 0.85)
 	bucket_soil.breakout_rate = breakout_rate
+	bucket_soil.set_shell(_bucket_profile(), bucket_soil.edge_local)
 	_build_rig()
 	Machine.merge_static_meshes(self)
 	_apply_joints()
@@ -581,16 +582,20 @@ func _load_shape(f: float) -> ArrayMesh:
 	return st.commit()
 
 
+## The bucket's cross-section (z, y): a curved back running from the pivot to
+## the cutting edge, bulging to +Y. The mouth faces -Y.
+func _bucket_profile() -> PackedVector2Array:
+	var profile := PackedVector2Array()
+	for k in 11:
+		var t := k / 10.0
+		profile.append(Vector2(-bucket_length * t,
+				sin(t * PI) * bucket_length * 0.55 + t * 0.02 * track_length / 1.6))
+	return profile
+
+
 func _build_bucket_mesh(parent: Node3D, mat: Material, edge_mat: Material, u: float) -> void:
-	# Profile in the bucket's YZ plane: a curved back running from the pivot
-	# to the cutting edge, bulging to +Y. The mouth faces -Y.
 	var segs := 10
-	var profile := PackedVector2Array()  # (z, y)
-	for k in segs + 1:
-		var t := float(k) / segs
-		var z := -bucket_length * t
-		var y := sin(t * PI) * bucket_length * 0.55 + t * 0.02 * u
-		profile.append(Vector2(z, y))
+	var profile := _bucket_profile()
 	var hw := bucket_width * 0.5
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

@@ -66,6 +66,15 @@ func next() -> void:
 	sf = 0
 
 
+## How far the back of the bucket is below the surface.
+func buried(m) -> float:
+	var worst := -INF
+	for q in m._tool._shell:
+		var w: Vector3 = m._tool_node.global_transform * q
+		worst = maxf(worst, t.get_height_at(w) - w.y)
+	return worst
+
+
 ## Swings for a second and lets go; stores the times and the coasting angle.
 func swing(key: String) -> void:
 	if sf == 5:
@@ -181,7 +190,26 @@ func _physics_process(_dt: float) -> bool:
 				hold(["stick_in"])
 			if sf == 300:
 				check(d.global_position.distance_to(r.at) < 0.02, "the same pull in the air doesn't")
+				next()
+		7, 8, 9, 10:  # push down with the bucket lying on its back
+			var m = big if scene % 2 == 1 else d
+			var heap := scene >= 9
+			if sf == 1:
+				use(m)
+				m.empty_buckets()
+				m.teleport(Vector3(-40.0 + scene * 5.0, 0, -40), 0.0)
+				pose(m, 45.0, -75.0, -110.0)
+				if heap:
+					t.deposit(m._bucket.global_position, 1.5 if m == big else 0.6, 5.0 if m == big else 0.4)
+					t.settle_fully()
+				hold(["boom_down"])
+			if sf == 200:
+				check(buried(m) < 0.06 and m.tip_angle > deg_to_rad(2.0),
+						"%s: the back of the bucket rests on %s (%.0f mm in) and lifts it %.1f°" % [m.display_name,
+						"a loose heap" if heap else "firm ground", buried(m) * 1000.0, rad_to_deg(m.tip_angle)])
 				hold([])
+				next()
+		11:
 				if failures == 0:
 					print("ALL TESTS PASSED")
 				quit(1 if failures > 0 else 0)

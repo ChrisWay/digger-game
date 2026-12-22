@@ -110,6 +110,8 @@ func _ready() -> void:
 	hoe_soil.mouth_local = Vector3.DOWN
 	hoe_soil.lip_local = Vector3(0.0, -0.1, -hoe_bucket_length * 0.85)
 	hoe_soil.breakout_rate = 0.25
+	loader_soil.set_shell(_loader_profile(), Vector3.FORWARD)
+	hoe_soil.set_shell(_hoe_profile(), hoe_soil.edge_local)
 	_build_rig()
 	Machine.merge_static_meshes(self)
 	_apply_joints()

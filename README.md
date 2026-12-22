@@ -235,7 +235,9 @@ number. The excavator script has `MINI` and `LARGE` presets.
   under the bucket bears more than it takes to lift the machine
   (`BucketSoil.bearing`), pushing down lifts it off its tracks instead of
   forcing the bucket in: the flat of a bucket holds it up on firm ground,
-  while teeth sink into loose spoil. Pulling on a planted bucket drags the
+  while teeth sink into loose spoil. The curved back of a bucket never goes
+  through the surface: it rests on firm ground, and packs a loose heap down
+  a little before that holds it too (`BucketSoil.find_rest`). Pulling on a planted bucket drags the
   machine along when its tracks grip less than the arm pulls, which gets a
   digger up a bank or out of soft ground. Starting and stopping something
   heavy also rocks the body on its tracks. That is only for show, and fades
