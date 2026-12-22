@@ -36,6 +36,10 @@ extends Machine
 @export var boom_speed_deg := 30.0
 @export var stick_speed_deg := 38.0
 @export var bucket_speed_deg := 70.0
+## Seconds for the arms to reach full speed, and for the backhoe's swing with
+## the arm half out and empty (GUESSES).
+@export var arm_ramp := 0.2
+@export var slew_ramp := 0.45
 
 var rear_mode := false
 var speed := 0.0
@@ -53,6 +57,13 @@ var bucket := -120.0
 
 var loader_soil := BucketSoil.new()
 var hoe_soil := BucketSoil.new()
+
+var _j_lift := ArmJoint.new()
+var _j_tilt := ArmJoint.new()
+var _j_slew := ArmJoint.new()
+var _j_boom := ArmJoint.new()
+var _j_stick := ArmJoint.new()
+var _j_bucket := ArmJoint.new()
 
 var _loader_arm: Node3D
 var _loader_bucket: Node3D
@@ -83,6 +94,10 @@ func _ready() -> void:
 	max_climb_deg = 28.0
 	compaction_per_pass = 0.22
 	operating_mass = 8000.0
+	rock_hz = 1.7
+	_j_slew.ramp = slew_ramp
+	for j: ArmJoint in [_j_lift, _j_tilt, _j_boom, _j_stick, _j_bucket]:
+		j.ramp = arm_ramp
 	loader_soil.capacity = loader_capacity
 	loader_soil.width = loader_bucket_width
 	loader_soil.edge_local = Vector3(0.0, -0.38, -loader_bucket_depth)
@@ -181,61 +196,94 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_begin_frame()
+	if rear_mode:
+		_begin_frame(hoe_soil, _hoe_bucket)
+	else:
+		_begin_frame(loader_soil, _loader_bucket)
 	var throttle := 0.0
 	var steer_in := 0.0
-	if can_operate():
-		if rear_mode:
-			var a := Controls.axis("slew_right", "slew_left")
-			var b := Controls.axis("boom_down", "boom_up")
-			var c := Controls.axis("stick_in", "stick_out")
-			var d := Controls.axis("bucket_curl", "bucket_dump")
-			# A buried bucket slows or stalls whichever motions have to force
-			# it through the ground (see BucketSoil.freedom).
-			var hs := hoe_soil
-			var fa := _joint_freedom(hs, _hoe_bucket, _kingpost.global_position, _kingpost.global_basis.y, a)
-			var fb := _joint_freedom(hs, _hoe_bucket, _hoe_boom.global_position, _hoe_boom.global_basis.x, b)
-			var fc := _joint_freedom(hs, _hoe_bucket, _hoe_stick.global_position, _hoe_stick.global_basis.x, c)
-			var fd := _joint_freedom(hs, _hoe_bucket, _hoe_bucket.global_position, _hoe_bucket.global_basis.x, d)
-			hs.resistance = minf(minf(fa, fb), minf(fc, fd))
-			slew = clampf(slew + a * slew_speed_deg * delta * fa, -85.0, 85.0)
-			boom = clampf(boom + b * boom_speed_deg * delta * fb, -20.0, 75.0)
-			stick = clampf(stick + c * stick_speed_deg * delta * fc, -165.0, -40.0)
-			bucket = clampf(bucket + d * bucket_speed_deg * delta * fd, -170.0, 30.0)
-			_set_hydraulics([a, b, c, d], 0, 0.0, hs.resistance)
-		else:
+	var free := 1.0
+	if tipped_over:
+		_stop_joints()
+		_set_hydraulics([], 0, 0.0, 1.0)
+	elif rear_mode:
+		_j_lift.stop()
+		_j_tilt.stop()
+		var a := 0.0
+		var b := 0.0
+		var c := 0.0
+		var d := 0.0
+		if can_operate():
+			a = Controls.axis("slew_right", "slew_left")
+			b = Controls.axis("boom_down", "boom_up")
+			c = Controls.axis("stick_in", "stick_out")
+			d = Controls.axis("bucket_curl", "bucket_dump")
+		# A buried bucket slows or stalls whichever motions have to force it
+		# through the ground, or moves the machine (see _move_joint).
+		slew = _move_joint(_j_slew, slew, a, slew_speed_deg, -85.0, 85.0,
+				_kingpost.global_position, _kingpost.global_basis.y, delta, _slew_inertia())
+		boom = _move_joint(_j_boom, boom, b, boom_speed_deg, -20.0, 75.0,
+				_hoe_boom.global_position, _hoe_boom.global_basis.x, delta)
+		stick = _move_joint(_j_stick, stick, c, stick_speed_deg, -165.0, -40.0,
+				_hoe_stick.global_position, _hoe_stick.global_basis.x, delta)
+		bucket = _move_joint(_j_bucket, bucket, d, bucket_speed_deg, -170.0, 30.0,
+				_hoe_bucket.global_position, _hoe_bucket.global_basis.x, delta)
+		_set_hydraulics([a, b, c, d], 0, 0.0, hoe_soil.resistance)
+	else:
+		_j_slew.stop()
+		_j_boom.stop()
+		_j_stick.stop()
+		_j_bucket.stop()
+		var b := 0.0
+		var d := 0.0
+		if can_operate():
 			throttle = Controls.wheeled_throttle()
 			steer_in = Controls.wheeled_steer()
-			var b := Controls.axis("boom_down", "boom_up")
-			var d := Controls.axis("bucket_dump", "bucket_curl")
-			var ls := loader_soil
-			var fb := _joint_freedom(ls, _loader_bucket, _loader_arm.global_position, _loader_arm.global_basis.x, b)
-			var fd := _joint_freedom(ls, _loader_bucket, _loader_bucket.global_position,
-					_loader_bucket.global_basis.x, d)
-			var ft := 1.0
-			if absf(throttle) > 0.01:
-				ft = ls.freedom(_loader_bucket, _terrain, -global_basis.z * signf(throttle))
-			ls.resistance = minf(minf(fb, fd), ft)
-			lift = clampf(lift + b * lift_speed_deg * delta * fb, LIFT_MIN, LIFT_MAX)
-			tilt = clampf(tilt + d * tilt_speed_deg * delta * fd, TILT_MIN, TILT_MAX)
-			_set_hydraulics([b, d], 0, absf(throttle), ls.resistance)
-	else:
-		_set_hydraulics([], 0, 0.0, 1.0)
-	_drive(throttle, steer_in, delta)
+			b = Controls.axis("boom_down", "boom_up")
+			d = Controls.axis("bucket_dump", "bucket_curl")
+		lift = _move_joint(_j_lift, lift, b, lift_speed_deg, LIFT_MIN, LIFT_MAX,
+				_loader_arm.global_position, _loader_arm.global_basis.x, delta)
+		tilt = _move_joint(_j_tilt, tilt, d, tilt_speed_deg, TILT_MIN, TILT_MAX,
+				_loader_bucket.global_position, _loader_bucket.global_basis.x, delta)
+		# Pushing a buried loader bucket through the ground bogs the machine
+		# down.
+		if absf(throttle) > 0.01:
+			free = loader_soil.freedom(_loader_bucket, _terrain, -global_basis.z * signf(throttle))
+			loader_soil.resistance = minf(loader_soil.resistance, free)
+		_set_hydraulics([b, d], 0, absf(throttle), loader_soil.resistance)
+	_to_ground(clampf(delta * 10.0, 0.0, 1.0))
+	_drive(throttle, steer_in, free, delta)
+	_after_drive()
 	_stab_extend = move_toward(_stab_extend, 1.0 if rear_mode else 0.0, delta * 1.5)
 	_apply_joints()
+	_update_stability(delta)
 	loader_soil.update(_loader_bucket, _terrain, _particles, delta)
 	hoe_soil.update(_hoe_bucket, _terrain, _particles, delta)
-	_update_stability(delta)
+	_end_frame(delta)
 	_update_cylinders()
 
 
-func _drive(throttle: float, steer_in: float, delta: float) -> void:
+func _stop_joints() -> void:
+	for j: ArmJoint in [_j_lift, _j_tilt, _j_slew, _j_boom, _j_stick, _j_bucket]:
+		j.stop()
+
+
+func _reset_motion() -> void:
+	super()
+	_stop_joints()
+	speed = 0.0
+
+
+## See [method Excavator._slew_inertia].
+func _slew_inertia() -> float:
+	var out := _hoe_bucket.global_position - _kingpost.global_position
+	var reach := Vector2(out.x, out.z).length() / (hoe_boom_length + hoe_stick_length)
+	return 0.6 + reach * reach * (0.6 + 0.6 * hoe_soil.fill / hoe_capacity)
+
+
+## [param free] is how freely the loader bucket lets the machine drive.
+func _drive(throttle: float, steer_in: float, free: float, delta: float) -> void:
 	steer = move_toward(steer, steer_in * max_steer_deg, steer_rate_deg * delta)
-	# Pushing a buried loader bucket through the ground bogs the machine down.
-	var free := 1.0
-	if absf(throttle) > 0.01:
-		free = loader_soil.freedom(_loader_bucket, _terrain, -global_basis.z * signf(throttle))
 	var target := throttle * (max_speed if throttle >= 0.0 else max_reverse) * free
 	var rate := acceleration * (2.0 if signf(target) != signf(speed) and speed != 0.0 else 1.0)
 	if throttle == 0.0:

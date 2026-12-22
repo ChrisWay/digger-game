@@ -26,6 +26,18 @@ extends Node3D
 ## doesn't hold it up (e.g. a track hanging over a trench).
 @export var unsupported_drop := 0.35
 
+@export_group("Weight")
+## Hardest the arm can pull along the ground, as a share of the machine's
+## weight. Where the tracks grip less than this, the machine slides towards a
+## bucket that won't come (GUESS).
+@export var arm_pull := 0.55
+## Speed of an arm joint while it is moving the machine instead of the soil,
+## relative to moving freely (GUESS).
+@export var heave_speed := 0.6
+## How fast the body rocks on its tracks or tyres when something heavy starts
+## or stops, cycles per second (GUESS: small machines are livelier).
+@export var rock_hz := 2.0
+
 @export_group("Paint")
 @export var paint := Color(0.96, 0.66, 0.08)
 @export var trim := Color(0.13, 0.13, 0.14)
@@ -69,7 +81,37 @@ var _vel := Vector3.ZERO
 var _accel := Vector3.ZERO
 var _have_vel := false
 
+## True while the machine is holding itself up on its bucket.
+var propped := false
+## What this step's joint motion does at the bucket edge (world, m): the part
+## that goes through the soil, and the part the soil refuses, which has to
+## move the machine instead.
+var _through := Vector3.ZERO
+var _press := Vector3.ZERO
+var _tool: BucketSoil          ## bucket the machine is working with
+var _tool_node: Node3D
+var _edge_was := Vector3.ZERO  ## bucket edge at the start of the step (world)
+var _edge_ground := Vector3.ZERO  ## edge with the machine flat, before it moves
+var _edge_shift := Vector3.ZERO   ## how far moving the machine moved it
+var _edge_slip := Vector3.ZERO    ## how far tilting slid it along the ground
+var _prop_holds := false
+## From the last stability step, all with the machine flat on the ground.
+var _mass := 0.0
+var _com := Vector3.ZERO
+var _poly := PackedVector2Array()
+## Pose without rocking (which is only for show), and the pose shown.
+var _tilt_xform := Transform3D()
+var _shown_xform := Transform3D()
+var _rock := Vector2.ZERO      ## pitch, roll (rad)
+var _rock_vel := Vector2.ZERO
+var _rock_on := 1.0
+var _mass_pos := PackedVector3Array()
+var _momentum := Vector3.ZERO
+var _have_momentum := false
+
 const GRAVITY := 9.81
+const MAX_PROP := deg_to_rad(25.0)
+const MAX_ROCK := deg_to_rad(1.5)
 const TIPPED_REST := deg_to_rad(80.0)
 
 
@@ -118,6 +160,89 @@ func _joint_freedom(soil: BucketSoil, bucket: Node3D, pivot: Vector3, axis: Vect
 	return soil.freedom(bucket, _terrain, axis.cross(edge - pivot) * signf(input))
 
 
+## Moves a powered joint for one step and returns its new angle (deg). Its
+## speed ramps towards [param input] (-1..1) times [param top_speed]; soil
+## around the bucket limits it at once ([method BucketSoil.freedom]). When the
+## soil would sooner hold than give way, the joint keeps going and the machine
+## moves instead (see [method _give]).
+func _move_joint(joint: ArmJoint, angle: float, input: float, top_speed: float, lo: float, hi: float,
+		pivot: Vector3, axis: Vector3, delta: float, ramp_scale := 1.0) -> float:
+	var target := input * top_speed
+	var ramp := top_speed / maxf(joint.ramp * ramp_scale, 0.01)
+	if absf(target) < absf(joint.rate) or target * joint.rate < 0.0:
+		ramp *= 1.25  # the valves close a little quicker than they open
+	joint.rate = move_toward(joint.rate, target, ramp * delta)
+	if absf(joint.rate) < 0.01:
+		return angle
+	var dir := signf(joint.rate)
+	var edge := _tool_node.global_transform * _tool.edge_local
+	var swept := axis.cross(edge - pivot) * dir
+	var free := _tool.freedom(_tool_node, _terrain, swept)
+	_tool.resistance = minf(_tool.resistance, free)
+	# In the air a joint coasts on when the lever is let go. In the ground the
+	# lever has to keep pushing.
+	var through := top_speed * free * lerpf(absf(input), 1.0, free)
+	var most := through
+	if absf(joint.rate) > through and input * dir > 0.0 and absf(axis.y) < 0.8:
+		most = lerpf(through, maxf(through, top_speed * absf(input) * heave_speed), _give(swept.normalized()))
+	joint.rate = clampf(joint.rate, -most, most)
+	var next := clampf(angle + joint.rate * delta, lo, hi)
+	var moved := absf(next - angle)
+	if moved < absf(joint.rate) * delta * 0.99:
+		joint.stop()  # end of the ram
+	var cut := minf(moved, through * delta)
+	_through += swept * deg_to_rad(cut)
+	_press += swept * deg_to_rad(moved - cut)
+	return next
+
+
+## Share (0..1) of a blocked push in direction [param dir] (world, unit) that
+## the machine takes up by moving itself. Pushing down lifts it if the ground
+## under the bucket bears more than that takes; pulling along the ground drags
+## it if the bucket holds better than the tracks grip.
+func _give(dir: Vector3) -> float:
+	if _mass <= 0.0 or tipped_over:
+		return 0.0
+	var hold := _tool.bearing(_tool_node, _terrain, dir)
+	if hold <= 0.0:
+		return 0.0
+	var lift := _lift_force(global_transform.affine_inverse() * (_tool_node.global_transform * _tool.edge_local))
+	var give := 0.0
+	var down := maxf(-dir.y, 0.0)
+	if down > 0.0:
+		give += down * down * smoothstep(0.9, 1.4, hold / maxf(lift.x, 1.0))
+	var along := Vector2(dir.x, dir.z).length()
+	if along > 0.0:
+		var weight := _mass * GRAVITY
+		var on_tracks := weight - (minf(lift.x, weight) if propped else 0.0)
+		var fwd := global_basis.z * _foot_half_length * 0.6
+		var grip := (_terrain.grip_at(global_position + fwd) + _terrain.grip_at(global_position - fwd)) * 0.5
+		give += along * along * smoothstep(0.9, 1.2, minf(hold, weight * arm_pull) / maxf(grip * on_tracks, 1.0))
+	return clampf(give, 0.0, 1.0)
+
+
+## Force (N) the ground has to push up with at [param edge] (machine local) to
+## lift the machine off its tracks, and which side of its footprint it would
+## pivot on (index into [member _poly]) as Vector2(force, side). Infinite if
+## pushing there can't lift it.
+func _lift_force(edge: Vector3) -> Vector2:
+	var best := Vector2(INF, -1.0)
+	var n := _poly.size()
+	var ccw := _poly_area(_poly) > 0.0
+	for k in n:
+		var a := _poly[k]
+		var e := (_poly[(k + 1) % n] - a).normalized()
+		var inward := Vector2(-e.y, e.x) if ccw else Vector2(e.y, -e.x)
+		var weight_arm := (Vector2(_com.x, _com.z) - a).dot(inward)
+		var push_arm := (Vector2(edge.x, edge.z) - a).dot(inward)
+		if weight_arm <= 0.0 or push_arm < weight_arm * 1.05:
+			continue
+		var force := _mass * GRAVITY * weight_arm / push_arm
+		if force < best.x:
+			best = Vector2(force, k)
+	return best
+
+
 ## Updates the audio-facing state from the operator's inputs. [param joints]
 ## are the arm inputs (-1..1); [param at_stop] is how many of them are pushing
 ## against an end stop; [param travel] is the drive demand.
@@ -162,8 +287,13 @@ func _make_ruts(moved: float) -> void:
 
 ## Moves the machine without crossing slopes it can't climb: tries the move,
 ## and undoes it if the new pose is too steep and getting steeper.
-func _try_move(new_pos: Vector3, new_yaw: float, blend: float) -> bool:
-	if tip_angle > 0.0 or tipped_over:
+## [param dragged] is for being pulled along by the arm rather than driving,
+## which works with the tracks partly off the ground.
+func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false) -> bool:
+	var most_tip := 0.0
+	if propped:
+		most_tip = MAX_PROP if dragged else deg_to_rad(6.0)
+	if tipped_over or tip_angle > most_tip:
 		_follow_ground(blend)  # a tracks-off-the-ground machine can't drive
 		return false
 	var old_pos := global_position
@@ -214,34 +344,132 @@ func recover() -> void:
 	tip_rate = 0.0
 	tipped_over = false
 	global_transform = _ground_xform
-	_have_vel = false
+	_reset_motion()
 	_follow_ground(1.0)
 
 
 func stability_text() -> String:
 	if tipped_over:
 		return "TIPPED OVER: Backspace to right it"
-	if tip_angle > 0.002:
+	if tip_angle > 0.002 and not propped:
 		return "TIPPING! %.0f°" % rad_to_deg(tip_angle)
 	if stability < 0.25:
 		return "Stability low (%d%%)" % roundi(stability * 100.0)
 	return ""
 
 
-## Call first in _physics_process: puts the machine back on its ground pose
-## so movement and ground following ignore the tip.
-func _begin_frame() -> void:
+## Call first in _physics_process. Takes off the rocking, which is only for
+## show, so the arm works from where the machine really is.
+## [param tool] and [param node] are the bucket it is working with, if any.
+func _begin_frame(tool: BucketSoil = null, node: Node3D = null) -> void:
 	_frame_t0 = Time.get_ticks_usec()
-	if tip_angle > 0.0 or tipped_over:
+	if global_transform.is_equal_approx(_shown_xform):
+		global_transform = _tilt_xform
+	if node != _tool_node:
+		propped = false
+	_tool = tool
+	_tool_node = node
+	_through = Vector3.ZERO
+	_press = Vector3.ZERO
+	if _tool:
+		_tool.resistance = 1.0
+
+
+## Call after moving the joints and before driving: puts the machine back flat
+## on the ground, so movement and ground following ignore any tilt, and slides
+## it along if the arm is dragging it.
+func _to_ground(blend: float) -> void:
+	if _tool_node:
+		var edge := global_transform.affine_inverse() * (_tool_node.global_transform * _tool.edge_local)
+		_edge_was = global_transform * edge
+		# Weak or dug-away ground under the bucket lets the machine back down.
+		_prop_holds = _tool.bearing(_tool_node, _terrain, Vector3.DOWN) > _lift_force(edge).x * 0.85
+		if tip_angle > 0.0 or tipped_over:
+			global_transform = _ground_xform
+		_edge_ground = global_transform * edge
+	elif tip_angle > 0.0 or tipped_over:
 		global_transform = _ground_xform
+	# A planted bucket stays put as the machine tilts up on it, so the tracks
+	# slide instead.
+	var slide := -_press - (_edge_slip if propped else Vector3.ZERO)
+	slide.y = 0.0
+	_edge_slip = Vector3.ZERO
+	if slide.length_squared() > 1e-10:
+		_try_move(global_position + slide.limit_length(0.05), _yaw, blend, true)
 
 
-## Call last in _physics_process: works out where the centre of mass is
+## Call after driving, before posing the joints: notes how far the bucket went
+## up or down with the machine.
+func _after_drive() -> void:
+	if _tool_node:
+		_edge_shift = _tool_node.global_transform * _tool.edge_local - _edge_ground
+
+
+## Call once the joints are posed: works out where the centre of mass is
 ## against the support polygon, runs the tipping dynamics and tilts the
-## machine about the pivot edge.
+## machine about the pivot edge. The bucket then digs from that pose.
 func _update_stability(delta: float) -> void:
 	_stability_body(delta)
+	_tilt_xform = global_transform
+	if propped:
+		_edge_slip = _tool_node.global_transform * _tool.edge_local - (_edge_was + _edge_shift + _through + _press)
+
+
+## Call last in _physics_process: rocks the body for show.
+func _end_frame(delta: float) -> void:
+	# Not with the bucket at the ground: it would jitter in the soil.
+	var working := propped or tipped_over or _working_ground()
+	_rock_on = move_toward(_rock_on, 0.0 if working else 1.0, delta * 4.0)
+	var lean := _rock * _rock_on
+	if lean.length_squared() > 1e-10:
+		global_transform = _tilt_xform * Transform3D(Basis.from_euler(Vector3(lean.x, 0.0, lean.y)), Vector3.ZERO)
+	_shown_xform = global_transform
 	stats_us += Time.get_ticks_usec() - _frame_t0
+
+
+## True while a tool is in or just above the ground.
+func _working_ground() -> bool:
+	if _tool_node == null:
+		return false
+	var edge := _tool_node.global_transform * _tool.edge_local
+	return edge.y < _terrain.get_height_at(edge) + 0.15
+
+
+## Forgets speeds and rocking, e.g. after being put somewhere else.
+func _reset_motion() -> void:
+	propped = false
+	_have_vel = false
+	_have_momentum = false
+	_rock = Vector2.ZERO
+	_rock_vel = Vector2.ZERO
+	_shown_xform = global_transform
+	_tilt_xform = global_transform
+
+
+## Swinging, lifting and braking push back on the body: the change in the
+## moving parts' angular momentum, plus the machine's own acceleration, drives
+## a damped spring in pitch and roll.
+func _update_rock(points: Array, accel: Vector3, delta: float) -> void:
+	var momentum := Vector3.ZERO
+	var known := _mass_pos.size() == points.size()
+	if not known:
+		_mass_pos.resize(points.size())
+	for k in points.size():
+		var p: Vector3 = points[k][0]
+		if known:
+			momentum += p.cross((p - _mass_pos[k]) / delta) * (points[k][1] as float)
+		_mass_pos[k] = p
+	var torque := Vector3.ZERO
+	if known and _have_momentum:
+		torque = -(momentum - _momentum) / delta
+	_have_momentum = known
+	_momentum = momentum
+	torque -= _com.cross(accel) * _mass
+	var inertia := _mass * 1.3 * _foot_half_length * _foot_half_length
+	var kick := (Vector2(torque.x, torque.z) / inertia).limit_length(6.0)
+	var w := TAU * rock_hz
+	_rock_vel += (kick - _rock * w * w - _rock_vel * 2.0 * 0.3 * w) * delta
+	_rock = (_rock + _rock_vel * delta).limit_length(MAX_ROCK)
 
 
 func _stability_body(delta: float) -> void:
@@ -268,19 +496,25 @@ func _stability_body(delta: float) -> void:
 
 	var mass := 0.0
 	var com := Vector3.ZERO
-	for mp in _mass_points():
+	var points := _mass_points()
+	for mp in points:
 		com += (mp[0] as Vector3) * (mp[1] as float)
 		mass += mp[1]
 	if mass <= 0.0:
 		return
 	com /= mass
+	_mass = mass
+	_com = com
+	_update_rock(points, inv * _accel, delta)
 
 	if tipped_over:
+		propped = false
 		tip_angle = move_toward(tip_angle, TIPPED_REST, delta * 1.5)
 		_apply_tilt()
 		return
 
 	var poly := _supported_polygon()
+	_poly = poly
 	# Centre of mass projected along gravity onto the footprint plane.
 	var proj := com - g_l * (com.y / minf(g_l.y, -0.05))
 	var p2 := Vector2(proj.x, proj.z)
@@ -319,7 +553,9 @@ func _stability_body(delta: float) -> void:
 		_set_edge(a, b, Vector2(e.y, -e.x) if ccw else Vector2(-e.y, e.x))
 	stability = clampf(-worst / maxf(inradius, 0.05), 0.0, 1.0)
 
-	if tip_angle <= 0.0 and worst <= 0.0:
+	var prop := _prop_angle()
+	if tip_angle <= 0.0 and worst <= 0.0 and prop <= 0.0:
+		propped = false
 		tip_angle = 0.0
 		tip_rate = 0.0
 		return
@@ -336,14 +572,54 @@ func _stability_body(delta: float) -> void:
 	tip_rate += acc * delta
 	tip_rate *= 1.0 - minf(delta * 0.8, 0.5)
 	tip_angle += tip_rate * delta
+	if prop > 0.0 and tip_angle <= prop:
+		# Resting on the bucket.
+		tip_angle = prop
+		tip_rate = 0.0
 	if tip_angle <= 0.0:
 		tip_angle = 0.0
+		propped = false
 		# Comes down with a thump and a little bounce.
 		tip_rate = -tip_rate * 0.15 if tip_rate < -0.4 else 0.0
 	# Once the centre of mass is well past the edge there's no coming back.
 	if tip_angle > deg_to_rad(55.0) and lever > 0.0:
 		tipped_over = true
 	_apply_tilt()
+
+
+## How far the machine has to be tilted for its bucket edge to rest where the
+## ground holds it, or 0 if it isn't pushing itself up.
+func _prop_angle() -> float:
+	if _tool_node == null or not (propped or _press.y < -1e-5):
+		return 0.0
+	if propped and not _prop_holds:
+		return 0.0
+	var edge := _ground_xform.affine_inverse() * (_tool_node.global_transform * _tool.edge_local)
+	if not propped:
+		var side := int(_lift_force(edge).y)
+		if side < 0:
+			return 0.0
+		var a := _poly[side]
+		var b := _poly[(side + 1) % _poly.size()]
+		var e := (b - a).normalized()
+		_set_edge(a, b, Vector2(e.y, -e.x) if _poly_area(_poly) > 0.0 else Vector2(-e.y, e.x))
+	# The edge stays where it was, less what went into the soil, and follows
+	# the machine if that moved.
+	var rest := _edge_was.y + _edge_shift.y + minf(_through.y, 0.0)
+	# Height of the tilted edge = level + across cos(t) + up sin(t).
+	var up := _ground_xform.basis.inverse() * Vector3.UP
+	var d := edge - _tip_e
+	var along := _tip_a * d.dot(_tip_a)
+	var level := (_ground_xform * (_tip_e + along)).y
+	var across := up.dot(d - along)
+	var rise := up.dot(_tip_a.cross(d)) * _tip_sign
+	var size := Vector2(across, rise).length()
+	if rise <= 0.05 or level + across >= rest:
+		return 0.0
+	var angle := atan2(rise, across) - acos(clampf((rest - level) / size, -1.0, 1.0))
+	angle = clampf(angle, 0.0, MAX_PROP)
+	propped = propped or angle > 0.0
+	return angle
 
 
 func _set_edge(a: Vector2, b: Vector2, out: Vector2) -> void:
@@ -411,11 +687,11 @@ func teleport(pos: Vector3, yaw_rad: float) -> void:
 	tip_angle = 0.0
 	tip_rate = 0.0
 	tipped_over = false
-	_have_vel = false
 	global_basis = Basis(Vector3.UP, yaw_rad)
 	global_position = pos
 	_yaw = yaw_rad
 	_follow_ground(1.0)
+	_reset_motion()
 
 
 func _follow_ground(blend: float) -> void:

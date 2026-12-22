@@ -12,6 +12,8 @@ extends RefCounted
 var capacity := 0.06
 ## A bucket heaps up to this much over its rim before it stops cutting.
 const HEAP := 1.15
+## Pressure (Pa) undisturbed clay holds before a tool breaks through (GUESS).
+const BEARING_PRESSURE := 300000.0
 var width := 0.45
 ## Cutting edge centre, in the bucket node's local space.
 var edge_local := Vector3.ZERO
@@ -118,17 +120,9 @@ func freedom(node: Node3D, terrain: DigTerrain, dir: Vector3) -> float:
 	if dir.length_squared() < 1e-10 or terrain == null:
 		return 1.0
 	var xf := node.global_transform
-	# Sample the ground just ahead of the edge, the middle of the bucket and
-	# its heel, in the direction of travel: the edge has already carved the
-	# spot it is sitting in, so what resists is the ground it moves into.
-	var ahead := dir.normalized() * clampf(width * 0.25, 0.08, 0.3)
-	var depth := 0.0
-	var strength := 0.0
-	for pt: Vector3 in [xf * edge_local + ahead, xf * (edge_local * 0.5) + ahead, xf.origin + ahead]:
-		var d := terrain.get_height_at(pt) - pt.y
-		if d > 0.0:
-			depth = maxf(depth, d)
-			strength = maxf(strength, terrain.dig_strength_at(pt))
+	var ground := _ground_ahead(xf, terrain, dir)
+	var depth := ground.x
+	var strength := ground.y
 	if depth < 0.01:
 		return 1.0
 	var local_dir := (xf.basis.orthonormalized().inverse() * dir).normalized()
@@ -150,6 +144,43 @@ func freedom(node: Node3D, terrain: DigTerrain, dir: Vector3) -> float:
 	# faces and however deep it is.
 	var lift := clampf(dir.normalized().y, 0.0, 1.0)
 	return maxf(1.0 / (1.0 + 1.5 * load * load), 0.3 * lift)
+
+
+## Samples the ground just ahead of the edge, the middle of the bucket and its
+## heel, in the direction of travel: the edge has already carved the spot it is
+## sitting in, so what resists is the ground it moves into. Returns
+## Vector2(depth buried, dig strength), zero in the air.
+func _ground_ahead(xf: Transform3D, terrain: DigTerrain, dir: Vector3) -> Vector2:
+	var ahead := dir.normalized() * clampf(width * 0.25, 0.08, 0.3)
+	var depth := 0.0
+	var strength := 0.0
+	for pt: Vector3 in [xf * edge_local + ahead, xf * (edge_local * 0.5) + ahead, xf.origin + ahead]:
+		var d := terrain.get_height_at(pt) - pt.y
+		if d > 0.0:
+			depth = maxf(depth, d)
+			strength = maxf(strength, terrain.dig_strength_at(pt))
+	return Vector2(depth, strength)
+
+
+## The force (N) the ground can push back with before the bucket breaks
+## through it, moving in world direction [param dir]. This decides whether a
+## hard push moves the bucket or the machine behind it: teeth go in where the
+## flat of the bucket would hold the whole machine up. GUESSES, tune by feel.
+func bearing(node: Node3D, terrain: DigTerrain, dir: Vector3) -> float:
+	if dir.length_squared() < 1e-10 or terrain == null:
+		return 0.0
+	var xf := node.global_transform
+	var ground := _ground_ahead(xf, terrain, dir)
+	if ground.x <= 0.0:
+		return 0.0
+	var d := (xf.basis.orthonormalized().inverse() * dir).normalized()
+	var tooth := tooth_local if tooth_local != Vector3.ZERO else edge_local
+	var teeth := maxf(d.dot(tooth.normalized()), 0.0)
+	var mouth := maxf(d.dot(mouth_local.normalized()), 0.0)
+	# Face that bears on the ground: a thin strip teeth first, just the rim
+	# mouth first, the whole shell otherwise.
+	var face := width * edge_local.length() * lerpf(1.0, 0.12, teeth * teeth) * lerpf(1.0, 0.35, mouth * mouth)
+	return BEARING_PRESSURE * ground.y * (1.0 + 2.0 * ground.x / width) * face
 
 
 ## Removes [param amount] m^3 in proportion to the load's mix and returns the
