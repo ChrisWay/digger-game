@@ -102,6 +102,7 @@ func _physics_process(delta: float) -> void:
 	var rate := acceleration * (1.5 if throttle == 0.0 else 1.0)
 	speed = move_toward(speed, target, rate * delta)
 	var blend := clampf(delta * 8.0, 0.0, 1.0)
+	_to_ground(blend)
 	if absf(speed) < 0.01:
 		speed = 0.0
 		_follow_ground(blend)
@@ -122,6 +123,7 @@ func _physics_process(delta: float) -> void:
 	_set_hydraulics([vib], 0, absf(throttle), 1.0)
 	engine_load = clampf(engine_load + vib, 0.0, 1.0)
 	_update_stability(delta)
+	_end_frame(delta)
 
 
 ## A heavy drum at the front, engine and cab at the back (GUESSES).

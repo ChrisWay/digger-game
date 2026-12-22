@@ -229,6 +229,21 @@ number. The excavator script has `MINI` and `LARGE` presets.
   deeper its edge is below the ground ahead and the stronger that ground, the
   more it slows driving, turning and lowering the blade. With the blade fully
   down in native ground the machine barely creeps. Raising it is always free.
+- **Machines have weight.** Arm joints and the swing ramp up to speed and coast
+  to a stop (`ArmJoint`, `Machine._move_joint`). A full bucket at full reach
+  makes the swing slower to start and stop, so let go early. When the ground
+  under the bucket bears more than it takes to lift the machine
+  (`BucketSoil.bearing`), pushing down lifts it off its tracks instead of
+  forcing the bucket in: the flat of a bucket holds it up on firm ground,
+  while teeth sink into loose spoil. The curved back of a bucket never goes
+  through the surface: it rests on firm ground, and packs a loose heap down
+  a little before that holds it too (`BucketSoil.find_rest`). Pulling on a planted bucket drags the
+  machine along when its tracks grip less than the arm pulls, which gets a
+  digger up a bank or out of soft ground. Starting and stopping something
+  heavy also rocks the body on its tracks. That is only for show, and fades
+  out while a tool is at the ground so it can't shake the cut. The numbers
+  are guesses to tune (`arm_ramp`, `slew_ramp`, `track_ramp`, `arm_pull`,
+  `rock_hz`).
 - **Machines can tip over.** Each machine shares its operating mass between
   its parts (undercarriage, house and counterweight, boom, stick, bucket, plus
   whatever soil is in the bucket). The centre of mass is projected along
@@ -264,6 +279,7 @@ godot --headless --path . -s res://tests/test_roller.gd
 godot --headless --path . -s res://tests/test_tipping.gd
 godot --headless --path . -s res://tests/test_native_bridge.gd
 godot --headless --path . -s res://tests/test_dig_resistance.gd
+godot --headless --path . -s res://tests/test_weight.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
@@ -299,5 +315,4 @@ tests/                   Headless tests (tests/csharp: .NET tests for the C# sol
 
 ## Ideas for next steps
 
-- Bucket force limits (digging force lifting the machine, slew inertia).
 - Terrain streaming for sites much larger than 128 m.

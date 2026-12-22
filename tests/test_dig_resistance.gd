@@ -170,9 +170,11 @@ func _physics_process(_dt: float) -> bool:
 			check(results.slew_loose > results.slew_native * 3.0,
 					"loose spoil gives way more easily (%.1f vs %.1f deg/s)" % [results.slew_loose, results.slew_native])
 			check(results.blade_up_dist > 0.3, "drives freely with the blade up (%.2f m)" % results.blade_up_dist)
-			check(results.blade_down_dist < results.blade_up_dist * 0.2,
-					"blade fully down in native ground holds the machine back (%.2f m vs %.2f m)"
-					% [results.blade_down_dist, results.blade_up_dist])
+			# Against full speed: the free drive includes getting up to speed.
+			var full: float = d.drive_speed * FRAMES / 60.0
+			check(results.blade_down_dist < full * 0.2,
+					"blade fully down in native ground holds the machine back (%.2f m vs %.2f m at full speed)"
+					% [results.blade_down_dist, full])
 			if failures == 0:
 				print("ALL TESTS PASSED")
 			quit(1 if failures > 0 else 0)

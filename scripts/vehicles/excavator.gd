@@ -40,6 +40,13 @@ enum Preset { CUSTOM, MINI, LARGE }
 @export var blade_speed := 0.35         ## m/s
 ## Native soil the edge can break per second before the arm slows down.
 @export var breakout_rate := 0.08
+## Seconds for the boom, stick and bucket to reach full speed (GUESS).
+@export var arm_ramp := 0.15
+## Seconds for the swing to reach full speed with the arm half out and empty.
+## Longer with the arm stretched out and the bucket full (GUESS).
+@export var slew_ramp := 0.35
+## Seconds for the tracks to reach full speed (GUESS).
+@export var track_ramp := 0.4
 
 @export_group("Joint limits (deg)")
 @export var boom_min := -38.0
@@ -60,6 +67,13 @@ var fill: float:
 	get:
 		return bucket_soil.fill
 
+var _j_slew := ArmJoint.new()
+var _j_boom := ArmJoint.new()
+var _j_stick := ArmJoint.new()
+var _j_bucket := ArmJoint.new()
+var _travel := 0.0  ## track speed, -1..1 of full
+var _spin := 0.0    ## turning speed, -1..1 of full (positive = left)
+
 # Node rig
 var _undercarriage: Node3D
 var _house: Node3D
@@ -76,6 +90,9 @@ var _track_phase := 0.0
 func _ready() -> void:
 	super()
 	_apply_preset()
+	_j_slew.ramp = slew_ramp
+	for j: ArmJoint in [_j_boom, _j_stick, _j_bucket]:
+		j.ramp = arm_ramp
 	_foot_half_length = track_length * 0.5
 	_foot_half_width = track_gauge * 0.5
 	bucket_soil.capacity = bucket_capacity
@@ -84,6 +101,7 @@ func _ready() -> void:
 	bucket_soil.mouth_local = Vector3.DOWN
 	bucket_soil.lip_local = Vector3(0.0, -0.08, -bucket_length * 0.85)
 	bucket_soil.breakout_rate = breakout_rate
+	bucket_soil.set_shell(_bucket_profile(), bucket_soil.edge_local)
 	_build_rig()
 	Machine.merge_static_meshes(self)
 	_apply_joints()
@@ -118,6 +136,10 @@ func _apply_preset() -> void:
 			bucket_speed_deg = 45.0
 			breakout_rate = 1.2
 			max_climb_deg = 30.0
+			arm_ramp = 0.28
+			slew_ramp = 0.6
+			track_ramp = 0.9
+			rock_hz = 1.5
 			boom = 30.0
 			stick = -100.0
 		Preset.MINI:
@@ -195,9 +217,14 @@ Boom        I up / K down               Bucket J curl (dig) / L dump"""
 # --------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
-	_begin_frame()
+	_begin_frame(bucket_soil, _bucket)
 	var drive := 0.0
 	var turn := 0.0
+	var i_slew := 0.0
+	var i_boom := 0.0
+	var i_stick := 0.0
+	var i_bucket := 0.0
+	var i_blade := 0.0
 	if can_operate():
 		drive = Controls.axis("drive_back", "drive_forward")
 		turn = Controls.axis("turn_right", "turn_left")
@@ -209,76 +236,102 @@ func _physics_process(delta: float) -> void:
 			# Faster right track turns left. _drive flips steering when
 			# reversing (keyboard feel); tracks shouldn't, so undo that.
 			turn = (rt - lt) * 0.5 * (1.0 if drive >= 0.0 else -1.0)
-		var i_slew := Controls.axis("slew_right", "slew_left")
-		var i_boom := Controls.axis("boom_down", "boom_up")
-		var i_stick := Controls.axis("stick_in", "stick_out")
-		var i_bucket := Controls.axis("bucket_curl", "bucket_dump")
-		var i_blade := Controls.axis("blade_down", "blade_up")
-		var stops := 0
+		i_slew = Controls.axis("slew_right", "slew_left")
+		i_boom = Controls.axis("boom_down", "boom_up")
+		i_stick = Controls.axis("stick_in", "stick_out")
+		i_bucket = Controls.axis("bucket_curl", "bucket_dump")
+		i_blade = Controls.axis("blade_down", "blade_up")
+	var stops := 0
+	if tipped_over:
+		_stop_joints()
+	else:
 		# A buried bucket slows or stalls whichever motions have to force it
-		# through the ground (see BucketSoil.freedom).
-		var bs := bucket_soil
-		var f_slew := _joint_freedom(bs, _bucket, _house.global_position, _house.global_basis.y, i_slew)
-		var f_boom := _joint_freedom(bs, _bucket, _boom.global_position, _boom.global_basis.x, i_boom)
-		var f_stick := _joint_freedom(bs, _bucket, _stick.global_position, _stick.global_basis.x, i_stick)
-		var f_bucket := _joint_freedom(bs, _bucket, _bucket.global_position, _bucket.global_basis.x, i_bucket)
-		var fwd := -global_basis.z
-		var f_drive := 1.0
-		if absf(drive) > 0.01:
-			f_drive = bs.freedom(_bucket, _terrain, fwd * signf(drive))
-		var f_turn := _joint_freedom(bs, _bucket, global_position, Vector3.UP,
-				turn * (1.0 if drive >= 0.0 else -1.0))
-		# The dozer blade resists the same way when it is below the ground.
-		var turn_sign := signf(turn) * (1.0 if drive >= 0.0 else -1.0)
-		var f_blade := 1.0
-		if _blade:
-			if absf(drive) > 0.01:
-				f_drive = minf(f_drive, _blade_freedom(fwd * signf(drive), 0.0))
-			if absf(turn) > 0.01:
-				f_turn = minf(f_turn, _blade_freedom(Vector3.ZERO, turn_sign))
-			if i_blade < -0.01:
-				f_blade = _blade_freedom(Vector3.DOWN, 0.0)
-		drive *= f_drive
-		turn *= f_turn
-		i_blade *= f_blade
-		bs.resistance = minf(minf(minf(f_slew, f_boom), minf(f_stick, f_bucket)),
-				minf(minf(f_drive, f_turn), f_blade))
-		slew += i_slew * slew_speed_deg * delta * f_slew
-		boom = _joint(boom, i_boom, boom_speed_deg * delta * f_boom, boom_min, boom_max)
-		stick = _joint(stick, i_stick, stick_speed_deg * delta * f_stick, stick_min, stick_max)
-		bucket = _joint(bucket, i_bucket, bucket_speed_deg * delta * f_bucket, bucket_min, bucket_max)
+		# through the ground, or moves the machine (see _move_joint).
+		slew = _move_joint(_j_slew, slew, i_slew, slew_speed_deg, -INF, INF,
+				_house.global_position, _house.global_basis.y, delta, _slew_inertia())
+		boom = _move_joint(_j_boom, boom, i_boom, boom_speed_deg, boom_min, boom_max,
+				_boom.global_position, _boom.global_basis.x, delta)
+		stick = _move_joint(_j_stick, stick, i_stick, stick_speed_deg, stick_min, stick_max,
+				_stick.global_position, _stick.global_basis.x, delta)
+		bucket = _move_joint(_j_bucket, bucket, i_bucket, bucket_speed_deg, bucket_min, bucket_max,
+				_bucket.global_position, _bucket.global_basis.x, delta)
 		for pair in [[boom, i_boom, boom_min, boom_max], [stick, i_stick, stick_min, stick_max],
 				[bucket, i_bucket, bucket_min, bucket_max]]:
 			if (pair[1] > 0.1 and pair[0] >= pair[3]) or (pair[1] < -0.1 and pair[0] <= pair[2]):
 				stops += 1
-		blade_height = clampf(blade_height + i_blade * blade_speed * delta, -0.25, 0.4)
-		_set_hydraulics([i_slew, i_boom, i_stick, i_bucket, i_blade], stops, absf(drive) + absf(turn) * 0.5,
-				bucket_soil.resistance)
-	else:
-		_set_hydraulics([], 0, 0.0, 1.0)
-	_drive(drive, turn, delta)
+	# The tracks take a moment to get twenty tonnes going, and to stop it.
+	# Turning flips when reversing (keyboard feel).
+	turn *= 1.0 if drive >= 0.0 else -1.0
+	_travel = move_toward(_travel, drive, delta / track_ramp)
+	_spin = move_toward(_spin, turn, delta / track_ramp)
+	var fwd := -global_basis.z
+	var f_drive := 1.0
+	var f_turn := 1.0
+	var f_blade := 1.0
+	if absf(_travel) > 0.01:
+		f_drive = bucket_soil.freedom(_bucket, _terrain, fwd * signf(_travel))
+	if absf(_spin) > 0.01:
+		f_turn = _joint_freedom(bucket_soil, _bucket, global_position, Vector3.UP, _spin)
+	# The dozer blade resists the same way when it is below the ground.
+	if _blade:
+		if absf(_travel) > 0.01:
+			f_drive = minf(f_drive, _blade_freedom(fwd * signf(_travel), 0.0))
+		if absf(_spin) > 0.01:
+			f_turn = minf(f_turn, _blade_freedom(Vector3.ZERO, signf(_spin)))
+		if i_blade < -0.01:
+			f_blade = _blade_freedom(Vector3.DOWN, 0.0)
+	bucket_soil.resistance = minf(bucket_soil.resistance, minf(minf(f_drive, f_turn), f_blade))
+	blade_height = clampf(blade_height + i_blade * f_blade * blade_speed * delta, -0.25, 0.4)
+	_set_hydraulics([i_slew, i_boom, i_stick, i_bucket, i_blade], stops,
+			absf(drive) * f_drive + absf(turn) * f_turn * 0.5, bucket_soil.resistance)
+	_to_ground(clampf(delta * 10.0, 0.0, 1.0))
+	_drive(_travel * f_drive, _spin * f_turn, delta)
+	_after_drive()
 	_apply_joints()
+	_update_stability(delta)
 	bucket_soil.update(_bucket, _terrain, _particles, delta)
 	if _blade:
-		_blade_soil(drive)
-	_update_stability(delta)
+		_blade_soil(_travel)
+	_end_frame(delta)
 	_update_cylinders()
 
 
-func _joint(value: float, input: float, step: float, lo: float, hi: float) -> float:
-	return clampf(value + input * step, lo, hi)
+func _stop_joints() -> void:
+	for j: ArmJoint in [_j_slew, _j_boom, _j_stick, _j_bucket]:
+		j.stop()
 
 
-func _drive(drive: float, turn: float, delta: float) -> void:
+func _reset_motion() -> void:
+	super()
+	_stop_joints()
+	_travel = 0.0
+	_spin = 0.0
+
+
+func _working_ground() -> bool:
+	return super() or (_blade != null and blade_height < 0.1)
+
+
+## How long the swing takes to get going or stop, relative to
+## [member slew_ramp]: a long arm and a full bucket have more momentum.
+func _slew_inertia() -> float:
+	var out := _bucket.global_position - _house.global_position
+	var reach := Vector2(out.x, out.z).length() / (boom_length + stick_length)
+	return 0.6 + reach * reach * (0.6 + 0.6 * bucket_soil.fill / bucket_capacity)
+
+
+## [param travel] and [param spin] are -1..1 of full speed.
+func _drive(travel: float, spin: float, delta: float) -> void:
 	var blend := clampf(delta * 10.0, 0.0, 1.0)
-	if drive == 0.0 and turn == 0.0:
+	if travel == 0.0 and spin == 0.0:
 		_follow_ground(blend)
 		return
-	# Tracks turn on the spot or while moving; reversing flips the steering.
-	var yaw := _yaw + deg_to_rad(turn_speed_deg) * turn * delta * (1.0 if drive >= 0.0 else -1.0)
+	var yaw := _yaw + deg_to_rad(turn_speed_deg) * spin * delta
 	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
-	_try_move(global_position + fwd * drive * drive_speed * delta, yaw, blend)
-	_track_phase += drive * drive_speed * delta / (track_height * 0.33)
+	if not _try_move(global_position + fwd * travel * drive_speed * delta, yaw, blend):
+		_travel = 0.0
+		_spin = 0.0
+	_track_phase += travel * drive_speed * delta / (track_height * 0.33)
 	for w in _track_wheels:
 		w.rotation.x = -_track_phase
 
@@ -529,16 +582,20 @@ func _load_shape(f: float) -> ArrayMesh:
 	return st.commit()
 
 
+## The bucket's cross-section (z, y): a curved back running from the pivot to
+## the cutting edge, bulging to +Y. The mouth faces -Y.
+func _bucket_profile() -> PackedVector2Array:
+	var profile := PackedVector2Array()
+	for k in 11:
+		var t := k / 10.0
+		profile.append(Vector2(-bucket_length * t,
+				sin(t * PI) * bucket_length * 0.55 + t * 0.02 * track_length / 1.6))
+	return profile
+
+
 func _build_bucket_mesh(parent: Node3D, mat: Material, edge_mat: Material, u: float) -> void:
-	# Profile in the bucket's YZ plane: a curved back running from the pivot
-	# to the cutting edge, bulging to +Y. The mouth faces -Y.
 	var segs := 10
-	var profile := PackedVector2Array()  # (z, y)
-	for k in segs + 1:
-		var t := float(k) / segs
-		var z := -bucket_length * t
-		var y := sin(t * PI) * bucket_length * 0.55 + t * 0.02 * u
-		profile.append(Vector2(z, y))
+	var profile := _bucket_profile()
 	var hw := bucket_width * 0.5
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
