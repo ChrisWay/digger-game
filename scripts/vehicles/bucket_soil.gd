@@ -87,7 +87,11 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 			# just ahead of the edge, inside the next frame's cut, so the same
 			# soil was cut and dropped again every frame and the ground
 			# flickered.
-			var limit := maxf(capacity * HEAP - fill, 0.0) if scooping else INF
+			# Shoving moves only what the bucket's side or back sweeps through.
+			# Without that limit a deep bucket threw the whole depth of ground
+			# above it onto one spot, which shot up in a spike.
+			var swept := width * edge_local.length() * minf(flat.length() * delta, 0.25)
+			var limit := maxf(capacity * HEAP - fill, 0.0) if scooping else swept
 			var cut_mix: Array[float] = Soil.empty()
 			var cut_total := 0.0
 			for k in n:
@@ -105,7 +109,8 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 				else:
 					# Heap it up clear of the next cut so it is pushed along,
 					# not cut again on the spot.
-					var dep_r := maxf(width * 0.3, 0.2)
+					# A lot at once goes over a wider patch, as a heap would.
+					var dep_r := maxf(maxf(width * 0.3, 0.2), 1.4 * pow(cut_total, 1.0 / 3.0))
 					var ahead := edge + flat.normalized() * (r + dep_r + 0.1)
 					terrain.deposit(ahead, dep_r, cut_total, cut_mix)
 	if vel.y < -0.02:

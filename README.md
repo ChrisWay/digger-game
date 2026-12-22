@@ -240,7 +240,8 @@ number. The excavator script has `MINI` and `LARGE` presets.
   rim). Once it is full it stops cutting, and the ground just resists. While
   the bucket is buried, the ground holds its load in. Out of the ground, it
   pours off whatever its tilt can't hold. Dragged heel-first along the ground,
-  the bucket pushes soil ahead of it, clear of its next cut.
+  the bucket pushes soil ahead of it, clear of its next cut, and never more than
+  it sweeps through.
 - **Things on site are solid** (`SolidBox`, `scripts/world/solid_box.gd`).
   Machines, the dump truck, the cabin and the fence are each a handful of
   boxes. A machine checks its own before it drives or moves its arm, and only
@@ -318,6 +319,7 @@ godot --headless --path . -s res://tests/test_native_bridge.gd
 godot --headless --path . -s res://tests/test_dig_resistance.gd
 godot --headless --path . -s res://tests/test_weight.gd
 godot --headless --path . -s res://tests/test_solids.gd
+godot --headless --path . -s res://tests/test_shove.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
