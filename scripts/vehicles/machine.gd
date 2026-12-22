@@ -96,6 +96,7 @@ var _tool_node: Node3D
 var _touch := Vector3.ZERO
 var _resting := false
 var _touch_was := Vector3.ZERO  ## the touching point at the start of the step (world)
+var _touch_local := Vector3.ZERO   ## and relative to the machine
 var _touch_ground := Vector3.ZERO  ## the same with the machine flat, before it moves
 var _touch_shift := Vector3.ZERO  ## how far moving the machine moved it
 var _touch_slip := Vector3.ZERO   ## how far tilting slid it along the ground
@@ -114,6 +115,17 @@ var _mass_pos := PackedVector3Array()
 var _momentum := Vector3.ZERO
 var _have_momentum := false
 
+## Boxes that can't go through other things on site (see [SolidBox]).
+var solids: Array[SolidBox] = []
+## Those that aren't on the arm.
+var _body_solids: Array[SolidBox] = []
+## Nothing of the machine is ever further from its origin than this (m).
+var solid_reach := 6.0
+## True if the last move was stopped by something solid.
+var bumped := false
+var _fixed_near: Array[SolidBox] = []
+var _fixed_at := Vector3(INF, INF, INF)
+
 const GRAVITY := 9.81
 const MAX_PROP := deg_to_rad(25.0)
 const MAX_ROCK := deg_to_rad(1.5)
@@ -121,6 +133,7 @@ const TIPPED_REST := deg_to_rad(80.0)
 
 
 func _ready() -> void:
+	add_to_group(SolidBox.MOVING)
 	_terrain = get_node(terrain_path) as DigTerrain
 	_particles = get_node_or_null(particles_path) as SoilParticles
 	_yaw = rotation.y
@@ -301,6 +314,7 @@ func _make_ruts(moved: float) -> void:
 ## [param dragged] is for being pulled along by the arm rather than driving,
 ## which works with the tracks partly off the ground.
 func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false) -> bool:
+	bumped = false
 	var most_tip := 0.0
 	if propped:
 		most_tip = MAX_PROP if dragged else deg_to_rad(6.0)
@@ -309,6 +323,7 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false)
 		return false
 	var old_pos := global_position
 	var old_yaw := _yaw
+	var old_pose := [global_transform, _ground_y, _pitch, _roll]
 	var e := _terrain.get_half_extent() - _foot_half_length - 0.5
 	new_pos.x = clampf(new_pos.x, -e, e)
 	new_pos.z = clampf(new_pos.z, -e, e)
@@ -322,8 +337,105 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false)
 		_yaw = old_yaw
 		_follow_ground(1.0)
 		return false
+	var hit := _bump_depth()
+	if hit > SolidBox.TOUCH:
+		var new_pose := [global_transform, _ground_y, _pitch, _roll]
+		# Compare with settling onto the ground here instead of moving, so the
+		# body levelling out isn't taken for driving further in.
+		_restore_pose(old_pose, old_yaw)
+		_follow_ground(blend)
+		if SolidBox.stops(_bump_depth(), hit):
+			bumped = true
+			return false
+		_restore_pose(new_pose, new_yaw)
 	_make_ruts(old_pos.distance_to(global_position) + absf(new_yaw - old_yaw) * _foot_half_length)
 	return true
+
+
+func _restore_pose(pose: Array, yaw: float) -> void:
+	global_transform = pose[0]
+	_ground_xform = global_transform
+	_ground_y = pose[1]
+	_pitch = pose[2]
+	_roll = pose[3]
+	_yaw = yaw
+
+
+# --------------------------------------------------------------------------
+# Solid things
+# --------------------------------------------------------------------------
+
+## Adds a box to the machine's solid shape, on its [param arm] or its body.
+func _solid(parent: Node3D, size: Vector3, pos: Vector3, arm := false, basis := Basis.IDENTITY) -> void:
+	var box := SolidBox.new(parent, size, pos, basis)
+	solids.append(box)
+	if not arm:
+		_body_solids.append(box)
+
+
+## How deep the machine is in something solid where it stands now (m).
+func _bump_depth() -> float:
+	if solids.is_empty():
+		return 0.0
+	var here := global_position
+	if here.distance_squared_to(_fixed_at) > 4.0:
+		_fixed_at = here
+		_fixed_near.clear()
+		for owner_node in get_tree().get_nodes_in_group(SolidBox.FIXED):
+			for box: SolidBox in owner_node.solids:
+				if box.world().origin.distance_to(here) < solid_reach + box.radius + 2.0:
+					_fixed_near.append(box)
+	var others := _fixed_near.duplicate()
+	for thing in get_tree().get_nodes_in_group(SolidBox.MOVING):
+		if thing != self and thing.visible \
+				and here.distance_to(thing.global_position) < solid_reach + thing.solid_reach:
+			others.append_array(thing.solids)
+	# While it is pushed up on its bucket, driving is worked out with the
+	# machine level, which would put the arm lower than it really is.
+	var level := propped and global_transform.is_equal_approx(_ground_xform)
+	return SolidBox.depth(_body_solids if level else solids, others)
+
+
+## Turns the arm's nodes to the joint angles. Subclasses override this.
+func _pose_arm() -> void:
+	pass
+
+
+## Poses the arm at its new joint angles, holding back any joint that would
+## push it into something solid. [param names] are the joint properties,
+## [param was] their angles before this step.
+func _settle_joints(names: Array[StringName], was: Array[float], joints: Array[ArmJoint]) -> void:
+	var now: Array[float] = []
+	for n in names:
+		now.append(get(n))
+	if now == was:
+		return
+	_pose_arm()
+	var hit := _bump_depth()
+	if hit <= SolidBox.TOUCH:
+		return
+	for k in names.size():
+		set(names[k], was[k])
+	_pose_arm()
+	var before := _bump_depth()
+	if not SolidBox.stops(before, hit):
+		for k in names.size():
+			set(names[k], now[k])
+		_pose_arm()
+		return
+	for k in names.size():
+		if now[k] == was[k]:
+			continue
+		set(names[k], now[k])
+		_pose_arm()
+		if SolidBox.stops(before, _bump_depth()):
+			set(names[k], was[k])
+			_pose_arm()
+			joints[k].stop()
+			_through = Vector3.ZERO
+			_press = Vector3.ZERO
+			if _tool:
+				_tool.resistance = 0.0
 
 
 # --------------------------------------------------------------------------
@@ -388,27 +500,26 @@ func _begin_frame(tool: BucketSoil = null, node: Node3D = null) -> void:
 		_tool.find_rest(node, _terrain)
 		_resting = _tool.rest_depth > 0.005
 		_touch = _tool.rest_local if _resting else _tool.edge_local
+		_touch_was = node.global_transform * _touch
+		_touch_local = global_transform.affine_inverse() * _touch_was
+		if propped:
+			# Weak or dug-away ground under the bucket lets the machine back
+			# down.
+			var hold := 0.0
+			if _resting:
+				hold = _tool.rest_bearing(node, _terrain)
+			elif _touch_was.y < _terrain.get_height_at(_touch_was) + 0.05:
+				hold = _tool.bearing(node, _terrain, Vector3.DOWN)
+			_prop_holds = hold > _lift_force(_touch_local).x * 0.85
 
 
 ## Call after moving the joints and before driving: puts the machine back flat
 ## on the ground, so movement and ground following ignore any tilt, and slides
 ## it along if the arm is dragging it.
 func _to_ground(blend: float) -> void:
-	if _tool_node:
-		_touch_was = _tool_node.global_transform * _touch
-		var touch := global_transform.affine_inverse() * _touch_was
-		# Weak or dug-away ground under the bucket lets the machine back down.
-		var hold := 0.0
-		if _resting:
-			hold = _tool.rest_bearing(_tool_node, _terrain)
-		elif _touch_was.y < _terrain.get_height_at(_touch_was) + 0.05:
-			hold = _tool.bearing(_tool_node, _terrain, Vector3.DOWN)
-		_prop_holds = hold > _lift_force(touch).x * 0.85
-		if tip_angle > 0.0 or tipped_over:
-			global_transform = _ground_xform
-		_touch_ground = global_transform * touch
-	elif tip_angle > 0.0 or tipped_over:
+	if tip_angle > 0.0 or tipped_over:
 		global_transform = _ground_xform
+	_touch_ground = global_transform * _touch_local
 	# A planted bucket stays put as the machine tilts up on it, so the tracks
 	# slide instead.
 	var slide := -_press - (_touch_slip if propped else Vector3.ZERO)
@@ -418,11 +529,10 @@ func _to_ground(blend: float) -> void:
 		_try_move(global_position + slide.limit_length(0.05), _yaw, blend, true)
 
 
-## Call after driving, before posing the joints: notes how far the bucket went
+## Call after driving: notes how far the bucket went
 ## up or down with the machine.
 func _after_drive() -> void:
-	if _tool_node:
-		_touch_shift = _tool_node.global_transform * _touch - _touch_ground
+	_touch_shift = global_transform * _touch_local - _touch_ground
 
 
 ## Call once the joints are posed: works out where the centre of mass is

@@ -25,6 +25,8 @@ func detail() -> String:
 			state = "truck away, next one on its way"
 		DumpTruck.State.RETURNING:
 			state = "truck arriving"
+	if _truck.blocked:
+		state = "truck can't get past: clear its way"
 	return "%d / %d loads  ·  %s" % [_truck.loads_delivered, loads, state]
 
 

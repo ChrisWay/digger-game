@@ -19,10 +19,13 @@ extends Node3D
 @export var stockpile_volume := 14.0
 
 var _terrain: DigTerrain
+## Fixtures nothing can go through (see [SolidBox]): the cabin and the fence.
+var solids: Array[SolidBox] = []
 
 
 func _ready() -> void:
 	_terrain = get_node(terrain_path) as DigTerrain
+	add_to_group(SolidBox.FIXED)
 	_build_landscape()
 	_build_fence()
 	_build_trees()
@@ -62,6 +65,7 @@ func _build_cabin() -> void:
 	block.albedo_color = Color(0.5, 0.5, 0.48)
 	_cabin_box(root, Vector3(3.0, 2.6, 7.3), Vector3(0, 1.3, 0), wall)
 	_cabin_box(root, Vector3(3.1, 0.12, 7.4), Vector3(0, 2.66, 0), trim)
+	solids.append(SolidBox.new(root, Vector3(3.1, 3.1, 7.4), Vector3(0, 1.15, 0)).freeze())
 	for z in [-2.4, 0.2, 2.4]:
 		_cabin_box(root, Vector3(0.04, 0.9, 1.2), Vector3(-1.52, 1.6, z), glass)
 	_cabin_box(root, Vector3(0.04, 2.0, 0.9), Vector3(-1.52, 1.0, -1.1), trim)  # door
@@ -210,6 +214,7 @@ func _build_fence() -> void:
 		var y := _terrain.get_height_at(_terrain.to_global(p)) - _terrain.global_position.y
 		var c := Vector3(p.x, y, p.z)
 		mm_panel.multimesh.set_instance_transform(k, Transform3D(b, c + Vector3(0, 1.05, 0)))
+		solids.append(SolidBox.new(self, Vector3(panel_w, 2.0, 0.06), c + Vector3(0, 1.0, 0), b).freeze())
 		var end := c + b * Vector3(panel_w * 0.5, 0, 0)
 		end.y = _terrain.get_height_at(_terrain.to_global(end)) - _terrain.global_position.y
 		mm_post.multimesh.set_instance_transform(k, Transform3D(b, end + Vector3(0, 1.0, 0)))
