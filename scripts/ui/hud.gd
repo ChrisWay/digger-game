@@ -23,13 +23,15 @@ var _warn: Label
 var _stats: Label
 ## Set by main: the job board, for the active job's target level.
 var job_board: Node
+## Height taken up at the bottom of the screen by the lesson panel.
+var bottom_inset := 0.0
 var _grade_panel: PanelContainer
 var _grade_edge: Label
 var _grade_ground: Label
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
-Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscreen   F3 stats   H hide help
+Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscreen   F3 stats   H hide help   Esc levels
             Bars: bucket load, stability (Backspace rights a tipped machine)"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
@@ -231,6 +233,8 @@ func _update_grade(free: bool) -> void:
 	_grade_panel.visible = vis
 	if not vis:
 		return
+	_grade_panel.offset_top = -86.0 - bottom_inset
+	_grade_panel.offset_bottom = -16.0 - bottom_inset
 	var level: float = g.level
 	var tol: float = g.tol
 	var e := b.edge_world.y - level

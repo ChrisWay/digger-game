@@ -128,6 +128,8 @@ var _moist_sweep := Rect2i()  ## region still to re-check after a moisture chang
 var _moist_row := 0
 var _moist_again := false
 var _disturbed := Rect2i()  ## everything touched since the last reset
+var _saved := {}           ## the ground as of save_ground()
+var _changed := {}         ## chunks that have changed since then
 var _active := Rect2i()        ## region being settled now (empty = at rest)
 ## Other regions still settling. Far-apart work (a pit here, a spoil heap
 ## over there, rain loosening slopes all over the site) stays in separate
@@ -702,6 +704,40 @@ func reset_terrain() -> void:
 	_rebuild_all()
 
 
+## Remembers the ground as it is now, for [method restore_ground]. Call it
+## with everything at rest.
+func save_ground() -> void:
+	_saved = {"height": height.duplicate(), "loose": loose.duplicate(), "loose_mat": loose_mat.duplicate(),
+			"grass": grass.duplicate(), "compaction": compaction.duplicate(), "tan": _tan_cell.duplicate(),
+			"disturbed": _disturbed, "moisture": _applied_moisture}
+	_changed.clear()
+
+
+## Puts the ground back as it was at [method save_ground]. Much quicker than
+## generating it again, and only rebuilds the chunks that have changed.
+func restore_ground() -> void:
+	height = _saved.height.duplicate()
+	loose = _saved.loose.duplicate()
+	loose_mat = _saved.loose_mat.duplicate()
+	grass = _saved.grass.duplicate()
+	compaction = _saved.compaction.duplicate()
+	_tan_cell = _saved.tan.duplicate()
+	if not _solver:
+		_slide_stamp.fill(-SLIDE_REST_FRAMES - 1)
+	_active = Rect2i()
+	_regions.clear()
+	_disturbed = _saved.disturbed
+	_moist_sweep = Rect2i()
+	_moist_again = false
+	if _applied_moisture != _saved.moisture:
+		_apply_moisture()  # it's wetter or drier now: check the slopes again
+	for c: int in _changed:
+		if not _pending.has(c):
+			_pending[c] = _frame
+	_changed.clear()
+	_flush_dirty()
+
+
 # --------------------------------------------------------------------------
 # Simulation
 # --------------------------------------------------------------------------
@@ -1152,6 +1188,7 @@ func _mark_dirty(rect: Rect2i) -> void:
 	for cz in range(c0z, c1z + 1):
 		for cx in range(c0x, c1x + 1):
 			var c := cz * cpc + cx
+			_changed[c] = true
 			if not _pending.has(c):
 				_pending[c] = _frame
 

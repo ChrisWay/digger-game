@@ -1,14 +1,21 @@
 extends CanvasLayer
 ## Lists the site's jobs, shows the active one's brief and progress, and
-## cycles between them (M). Only the active job's markers are shown.
+## cycles between them (M). Only the active job's markers are shown. While a
+## level is being played ([Career]) it shows that level's job or lesson
+## instead, and M does nothing.
 
 @export var jobs_path: NodePath
 @export var terrain_path: NodePath
 
 var jobs: Array[Job] = []
 var active := 0
+## The job on the board: one of [member jobs], or the level being played.
+var current: Job
+## What to call the level being played, "" in free dig.
+var level_name := ""
 var terrain: DigTerrain
 var _started: Array[bool] = []
+var _grade_shown := {}
 var _panel: PanelContainer
 var _title: Label
 var _brief: Label
@@ -39,16 +46,39 @@ func reset_all() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("next_job") and not jobs.is_empty():
+	if event.is_action_pressed("next_job") and level_name == "" and not jobs.is_empty():
 		_select((active + 1) % jobs.size())
 
 
+## Starts [param job] from scratch as a level. Call after resetting the site.
+func play_level(job: Job, heading: String) -> void:
+	level_name = heading
+	for k in _started.size():
+		_started[k] = false
+	_show(job)
+	job.start()
+	_apply_grade(job.grade_target())
+
+
+## Back to the list of site jobs, all to be done again.
+func end_level() -> void:
+	level_name = ""
+	reset_all()
+
+
+func _show(job: Job) -> void:
+	if current:
+		current.visible = false
+	current = job
+	job.visible = true
+	_banner.visible = false
+	_banner_time = 0.0
+
+
 func _select(i: int) -> void:
-	for j in jobs:
-		j.visible = false
 	active = i
 	var job := jobs[i]
-	job.visible = true
+	_show(job)
 	if not _started[i]:
 		_started[i] = true
 		job.start()
@@ -57,13 +87,12 @@ func _select(i: int) -> void:
 
 ## Target level of the active job (see Job.grade_target), or {}.
 func active_grade() -> Dictionary:
-	if jobs.is_empty():
-		return {}
-	return jobs[active].grade_target()
+	return current.grade_target() if current else {}
 
 
 ## Paints the job's target level onto the ground through the terrain shader.
 func _apply_grade(g: Dictionary) -> void:
+	_grade_shown = g
 	var mat := terrain.terrain_material as ShaderMaterial
 	if mat == null:
 		return
@@ -78,19 +107,30 @@ func _apply_grade(g: Dictionary) -> void:
 
 
 func _on_completed(job: Job) -> void:
-	_banner.text = "✔  %s complete in %s" % [job.title, _fmt_time(job.elapsed)]
+	if level_name != "":
+		return  # the level's own results are shown instead
+	_banner.text = "✔  %s complete in %s" % [job.title, fmt_time(job.elapsed)]
 	_banner.visible = true
 	_banner_time = 6.0
 
 
 func _process(delta: float) -> void:
-	if jobs.is_empty():
-		_panel.visible = false
+	_panel.visible = current != null
+	if current == null:
 		return
-	var job := jobs[active]
-	_title.text = "Job %d/%d: %s%s" % [active + 1, jobs.size(), job.title, "  ✔" if job.done else ""]
+	var job := current
+	if level_name != "":
+		_title.text = "%s: %s" % [level_name, job.title]
+	else:
+		_title.text = "Job %d/%d: %s%s" % [active + 1, jobs.size(), job.title, "  ✔" if job.done else ""]
 	_brief.text = job.brief
-	_detail.text = "%s\n%s   ·   M next job" % [job.detail(), _fmt_time(job.elapsed)]
+	_brief.visible = not job is Lesson  # the lesson panel does the talking
+	_detail.text = "%s\n%s   ·   %s" % [job.detail(), fmt_time(job.elapsed),
+			"F5: start again  ·  %s: levels" % Controls.label("menu") if level_name != "" else "M next job"]
+	# A lesson's target level comes and goes with its steps.
+	var g := job.grade_target()
+	if g != _grade_shown:
+		_apply_grade(g)
 	_bar.value = job.progress * 100.0
 	if _banner_time > 0.0:
 		_banner_time -= delta
@@ -99,7 +139,7 @@ func _process(delta: float) -> void:
 			_banner.visible = false
 
 
-func _fmt_time(t: float) -> String:
+static func fmt_time(t: float) -> String:
 	return "%d:%02d" % [int(t) / 60, int(t) % 60]
 
 

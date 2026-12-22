@@ -37,6 +37,15 @@ func detail() -> String:
 	return s
 
 
+## A little over-digging in the corners is forgiven.
+func clean() -> bool:
+	return _over * terrain.cell_size * terrain.cell_size <= 0.25
+
+
+func clean_goal() -> String:
+	return "Over-dig no more than 0.25 m², and don't tip over"
+
+
 func _measure() -> float:
 	var ok := 0
 	_over = 0

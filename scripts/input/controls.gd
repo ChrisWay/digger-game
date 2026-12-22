@@ -42,7 +42,8 @@ const BINDINGS := {
 	"camera_cycle": [[KEY_C], [JOY_BUTTON_BACK], []],
 	"switch_machine": [[KEY_TAB], [JOY_BUTTON_Y], []],
 	"swap_seat": [[KEY_V], [JOY_BUTTON_X], []],
-	"next_job": [[KEY_M], [JOY_BUTTON_START], []],
+	"next_job": [[KEY_M], [], []],
+	"menu": [[KEY_ESCAPE], [JOY_BUTTON_START], []],
 	"toggle_rain": [[KEY_R], [], []],
 	"reset_terrain": [[KEY_F5], [], []],
 	"recover_machine": [[KEY_BACKSPACE], [], []],
@@ -51,8 +52,75 @@ const BINDINGS := {
 	"toggle_stats": [[KEY_F3], [], []],
 }
 
+## What the tutorial calls each control on a gamepad. Actions that differ on
+## wheeled machines are in [constant PAD_LABELS_WHEELED].
+const PAD_LABELS := {
+	"drive_forward": "LT + RT", "drive_back": "LB + RB", "turn_left": "RT", "turn_right": "LT",
+	"slew_left": "left stick ←", "slew_right": "left stick →",
+	"stick_out": "left stick ↑", "stick_in": "left stick ↓",
+	"boom_up": "right stick ↓", "boom_down": "right stick ↑",
+	"bucket_curl": "right stick ←", "bucket_dump": "right stick →",
+	"blade_up": "D-pad ↑", "blade_down": "D-pad ↓",
+	"swap_seat": "X", "camera_cycle": "Back", "switch_machine": "Y", "menu": "Start",
+}
+const PAD_LABELS_WHEELED := {
+	"drive_forward": "RT", "drive_back": "LT", "turn_left": "left stick ←", "turn_right": "left stick →",
+}
+const KEY_LABELS := {KEY_LEFT: "←", KEY_RIGHT: "→", KEY_UP: "↑", KEY_DOWN: "↓", KEY_ESCAPE: "Esc"}
+
+## Added to Godot's own menu actions, which have no gamepad button to choose or
+## go back with (only the sticks and D-pad, to move around).
+const MENU_BUTTONS := {"ui_accept": JOY_BUTTON_A, "ui_cancel": JOY_BUTTON_B}
+const ANY_DEVICE := -1
+
+## True while the last thing the player touched was a gamepad.
+var using_pad := false
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		using_pad = false
+	elif event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
+		using_pad = true
+
+
+## The key or gamepad control for [param action], as the player knows it.
+func label(action: String, wheeled := false) -> String:
+	if using_pad:
+		if wheeled and PAD_LABELS_WHEELED.has(action):
+			return PAD_LABELS_WHEELED[action]
+		if PAD_LABELS.has(action):
+			return PAD_LABELS[action]
+	var keys: Array = BINDINGS[action][0]
+	if keys.is_empty():
+		return ""
+	return KEY_LABELS.get(keys[0], OS.get_keycode_string(keys[0]))
+
+
+## How far the player is pushing [param action] now (0..1), whichever device
+## they use. Unlike [method Input.get_action_strength] this knows that two
+## triggers together drive a tracked machine and one alone turns it.
+func amount(action: String, wheeled := false) -> float:
+	var direct := Input.get_action_strength(action)
+	if wheeled:
+		match action:
+			"drive_forward": return maxf(wheeled_throttle(), 0.0)
+			"drive_back": return maxf(-wheeled_throttle(), 0.0)
+			"turn_left": return maxf(wheeled_steer(), 0.0)
+			"turn_right": return maxf(-wheeled_steer(), 0.0)
+		return direct
+	var lt := axis("track_left_back", "track_left_forward")
+	var rt := axis("track_right_back", "track_right_forward")
+	match action:
+		"drive_forward": return maxf(direct, (lt + rt) * 0.5)
+		"drive_back": return maxf(direct, -(lt + rt) * 0.5)
+		"turn_left": return maxf(direct, (rt - lt) * 0.5)
+		"turn_right": return maxf(direct, (lt - rt) * 0.5)
+	return direct
+
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS  # the menu shows prompts while paused
 	for action in BINDINGS:
 		if InputMap.has_action(action):
 			continue
@@ -70,6 +138,12 @@ func _ready() -> void:
 			var ev := InputEventJoypadMotion.new()
 			ev.axis = ax[0]
 			ev.axis_value = ax[1]
+			InputMap.action_add_event(action, ev)
+	for action in MENU_BUTTONS:
+		var ev := InputEventJoypadButton.new()
+		ev.device = ANY_DEVICE
+		ev.button_index = MENU_BUTTONS[action]
+		if not InputMap.action_has_event(action, ev):
 			InputMap.action_add_event(action, ev)
 
 

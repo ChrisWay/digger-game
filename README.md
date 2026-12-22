@@ -21,9 +21,42 @@ Playable prototype on a 128 m fenced site with four machines (press `Tab` to swi
 Dig, dump spoil, build piles and push soil around. No soil is made or lost,
 but it bulks up when you dig it and packs down when you roll it.
 
+### Levels
+
+The game opens on the level menu (`Esc`, or Start on a gamepad, brings it back
+at any time). There are nine training levels, each teaching one skill, and the
+five site jobs below:
+
+| Training | Machine | Teaches |
+|---|---|---|
+| 1. First drive | Mini digger | Tracks, turning on the spot, cameras |
+| 2. Know your levers | Mini digger | Boom, stick, bucket and swing, one at a time and then together |
+| 3. Dig and dump | Mini digger | The dig cycle: reach, bite, fill, lift, swing, dump |
+| 4. Dig to a depth | Mini digger | The level colours and the depth readout |
+| 5. Push with the blade | Mini digger | The dozer blade |
+| 6. Use the front bucket | Backhoe loader | Steering, loading from a pile, carrying |
+| 7. Dig with the backhoe | Backhoe loader | Swivelling the seat, stabilisers, the rear arm |
+| 8. Load a truck | 20 t excavator | Stopping a heavy swing, loading a tipper |
+| 9. Roll it firm | Roller | Vibration and compacting |
+
+During training a panel at the bottom says what to do next and shows the
+machine's joysticks and levers. The ones you need pulse amber, and whatever you
+push lights up green. The prompts switch between keyboard and gamepad
+names depending on which you last touched. If you're on a step for a while, a
+tip appears.
+
+Finishing a level unlocks the ones that build on it: each site job needs the
+training for its machine. Every level has three stars: finish it, finish it
+in time, and do it cleanly (don't tip over, and don't over-dig where depth
+matters). A star is kept once earned, and stars add up to a rank. Progress is
+saved in `user://career.cfg`. The menu can also unlock every level at once.
+
+**Free dig** is the open site as before: every machine, every job and the
+terrain brush, nothing locked and nothing scored.
+
 ### Jobs
 
-The panel at the top right shows the current job. Press `M` for the next one.
+The panel at the top right shows the current job. In free dig, press `M` for the next one.
 Progress is measured from the ground itself:
 
 1. **Dig the footings**: a pegged-out 4 m × 3 m pit with a flat bottom 1 m
@@ -69,13 +102,15 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Dozer blade up / down | `T` / `G` | D-pad up / down |
 | Switch machine | `Tab` | Y |
 | Backhoe loader: swivel seat (loader / backhoe). Roller: vibration | `V` | X |
-| Next job | `M` | Start |
+| Level menu | `Esc` | Start |
+| Choose / go back in the menu | `Enter` / `Esc` | A / B |
+| Next job (free dig) | `M` | |
 | Rain on / off | `R` | |
 | Cycle camera (follow, cab, free) | `C` | Back |
 | Look / orbit | Middle mouse drag | |
 | Zoom | Mouse wheel | |
 | Right a tipped machine | `Backspace` | |
-| Reset the site | `F5` | |
+| Reset the site, or start the level again | `F5` | |
 | Fullscreen on / off (or drag the window edges to resize) | `F11` | |
 | Timing overlay (where the frame time goes) | `F3` | |
 | Hide help | `H` | |
@@ -196,7 +231,7 @@ landscape out to 900 m, which meets the site at the fence and rises into wooded
 hills, plus a site fence with a gate and a stone road on the east side for the
 tipper trucks. On site there's a welfare cabin by the gate, plus 14 m³ gravel
 and sand stockpiles. The stockpiles are real loose material you can load, and
-they are tipped again after a reset. None of the scenery is deformable.
+they are put back by a reset. None of the scenery is deformable.
 
 Each frame, settling (GDScript) and chunk rebuilds get a time budget
 (`settle_budget_ms`, `mesh_budget_ms`, 4 ms each). A big slump then takes a
@@ -296,6 +331,26 @@ number. The excavator script has `MINI` and `LARGE` presets.
   mini digger goes over on a 40° side slope, or with a track over a pit and the
   arm swung out over it.
 
+## How levels work
+
+`Career` (`scripts/career/career.gd`) lists the levels, what unlocks what and
+the times to beat, and keeps the player's stars. A `Level` pairs a machine with
+a `Job`. `main.gd` resets the site and puts the machine in place when one
+starts.
+
+A training level is a `Lesson` (`scripts/training/lesson.gd`), which is a `Job`
+made of steps. To add one, subclass `Lesson`, list its steps in `_make_steps`
+and add a line to `Career.LESSONS`. Each step has its text (`{boom_up}` turns
+into the player's own key or gamepad control), the actions to light up, and a
+check that returns how far along it is. `Lesson` has ready-made checks for
+moving a joint, reaching a spot, touching a marker, filling the bucket and
+whole dig cycles.
+
+`tests/test_lessons.gd` plays every lesson with a scripted driver that only
+uses the player's controls, so a lesson that can't be finished fails the test.
+Add `-- dig` to the command to run just one (the ids are in `Career.LESSONS`), and `-- dig
+trace` to watch what the driver is doing. The times to beat are guesses.
+
 ## Sound
 
 `scripts/audio/machine_audio.gd` synthesises the active machine's sound on
@@ -320,6 +375,8 @@ godot --headless --path . -s res://tests/test_dig_resistance.gd
 godot --headless --path . -s res://tests/test_weight.gd
 godot --headless --path . -s res://tests/test_solids.gd
 godot --headless --path . -s res://tests/test_shove.gd
+godot --headless --fixed-fps 60 --path . -s res://tests/test_lessons.gd
+godot --headless --path . -s res://tests/test_menu.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
@@ -339,7 +396,7 @@ renderer you may also see harmless `mesh_get_surface_count` errors.)
 ```
 project.godot            Godot project settings
 scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
-scripts/main.gd          Active machine, camera modes, resets
+scripts/main.gd          Active machine, camera modes, resets, starting levels
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
 scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# settling solver (optional)
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
@@ -347,9 +404,11 @@ shaders/                 Ground, clods and dust
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
 scripts/jobs/            Site jobs and the job panel
+scripts/career/          Levels, unlocking, stars and saved progress
+scripts/training/        Training lessons and their steps
 scripts/world/           Weather (rain, wetness)
 scripts/audio/           Procedural machine sound
-scripts/ui/              HUD and help
+scripts/ui/              HUD, help, level menu, lesson panel and control diagram
 tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
 ```
 

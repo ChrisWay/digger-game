@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3]
+[gd_scene load_steps=29 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="0_main"]
 [ext_resource type="Script" path="res://scripts/terrain/dig_terrain.gd" id="1_terrain"]
@@ -20,6 +20,9 @@
 [ext_resource type="Script" path="res://scripts/jobs/compact_job.gd" id="17_compact"]
 [ext_resource type="Script" path="res://scripts/world/scenery.gd" id="18_scenery"]
 [ext_resource type="Script" path="res://scripts/terrain/soil_dust.gd" id="19_dust"]
+[ext_resource type="Script" path="res://scripts/career/career.gd" id="20_career"]
+[ext_resource type="Script" path="res://scripts/ui/lesson_panel.gd" id="21_lesson"]
+[ext_resource type="Script" path="res://scripts/ui/level_menu.gd" id="22_menu"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.82, 1)
@@ -164,3 +167,19 @@ terrain_path = NodePath("../Terrain")
 sun_path = NodePath("../Sun")
 environment_path = NodePath("../WorldEnvironment")
 camera_rig_path = NodePath("../CameraRig")
+
+[node name="Career" type="Node" parent="."]
+script = ExtResource("20_career")
+jobs_path = NodePath("../Jobs")
+machines_path = NodePath("../Machines")
+truck_path = NodePath("../DumpTruck")
+terrain_path = NodePath("../Terrain")
+camera_rig_path = NodePath("../CameraRig")
+
+[node name="LessonPanel" type="CanvasLayer" parent="."]
+script = ExtResource("21_lesson")
+career_path = NodePath("../Career")
+
+[node name="LevelMenu" type="CanvasLayer" parent="."]
+script = ExtResource("22_menu")
+career_path = NodePath("../Career")
