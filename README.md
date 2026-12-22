@@ -103,6 +103,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Switch machine | `Tab` | Y |
 | Backhoe loader: swivel seat (loader / backhoe). Roller: vibration | `V` | X |
 | Level menu | `Esc` | Start |
+| Choose / go back in the menu | `Enter` / `Esc` | A / B |
 | Next job (free dig) | `M` | |
 | Rain on / off | `R` | |
 | Cycle camera (follow, cab, free) | `C` | Back |
@@ -375,6 +376,7 @@ godot --headless --path . -s res://tests/test_weight.gd
 godot --headless --path . -s res://tests/test_solids.gd
 godot --headless --path . -s res://tests/test_shove.gd
 godot --headless --fixed-fps 60 --path . -s res://tests/test_lessons.gd
+godot --headless --path . -s res://tests/test_menu.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario

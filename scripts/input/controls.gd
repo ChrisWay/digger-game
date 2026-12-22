@@ -68,6 +68,11 @@ const PAD_LABELS_WHEELED := {
 }
 const KEY_LABELS := {KEY_LEFT: "←", KEY_RIGHT: "→", KEY_UP: "↑", KEY_DOWN: "↓", KEY_ESCAPE: "Esc"}
 
+## Added to Godot's own menu actions, which have no gamepad button to choose or
+## go back with (only the sticks and D-pad, to move around).
+const MENU_BUTTONS := {"ui_accept": JOY_BUTTON_A, "ui_cancel": JOY_BUTTON_B}
+const ANY_DEVICE := -1
+
 ## True while the last thing the player touched was a gamepad.
 var using_pad := false
 
@@ -133,6 +138,12 @@ func _ready() -> void:
 			var ev := InputEventJoypadMotion.new()
 			ev.axis = ax[0]
 			ev.axis_value = ax[1]
+			InputMap.action_add_event(action, ev)
+	for action in MENU_BUTTONS:
+		var ev := InputEventJoypadButton.new()
+		ev.device = ANY_DEVICE
+		ev.button_index = MENU_BUTTONS[action]
+		if not InputMap.action_has_event(action, ev):
 			InputMap.action_add_event(action, ev)
 
 
