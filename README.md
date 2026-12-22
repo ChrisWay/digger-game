@@ -18,8 +18,8 @@ Playable prototype on a 128 m fenced site with four machines (press `Tab` to swi
 - **20 t excavator** (1 m³ bucket)
 - **Roller** (single smooth drum). Press `V` to switch the vibration on.
 
-Dig, dump spoil, build piles and push soil around. Every litre is accounted
-for: what a bucket scoops is what it pours out.
+Dig, dump spoil, build piles and push soil around. No soil is made or lost,
+but it bulks up when you dig it and packs down when you roll it.
 
 ### Jobs
 
@@ -116,6 +116,16 @@ sitting on **undisturbed** native ground.
   bucket depends on where and how deep you dig. The HUD shows the bucket's mix.
 - **Loose material** slides downhill until no slope is steeper than the angle
   of repose of what it's made of. Mixed piles use a blend.
+- **Slides take time.** Soil that starts to move picks up speed, and what it
+  lands on is carried along, so a 1.7 m sand pit caves in over about a second
+  and a half while a bucketful settles almost at once. Tune it with
+  `slide_accel`, `slide_start`, `slide_max` and `slide_layer` on the `Terrain`
+  node (guesses).
+- **Dug soil bulks up** (`Soil.SWELL`): 1 m³ of clay in the ground makes 1.3 m³
+  of spoil, topsoil 1.25 m³, sand and gravel 1.12 m³ (guesses from typical
+  earthmoving figures). So a spoil heap is bigger than its hole, the spoil
+  doesn't all fit back in, and a pit fills more trucks than it measures. Buckets
+  and trucks hold loose soil.
 - **Rain** (`R`) soaks the ground over about a minute and it dries over a
   few minutes. Wet clay and topsoil slump (clay trench walls cave in), while
   damp sand stands steeper than dry sand. Gravel barely changes. Wet ground
@@ -128,11 +138,30 @@ sitting on **undisturbed** native ground.
   at nearly the angle of the native ground, carries machines without rutting
   and looks darker. Fresh spoil tipped on top is uncompacted, so a column's
   compaction is diluted by whatever lands on it. A smooth drum squeezes fill
-  in place instead of shoving it aside.
+  in place instead of shoving it aside. Compacting squeezes out the room the
+  soil gained when it was dug: fully rolled fill takes up as much as it did in
+  the ground, so a rolled layer sinks by up to a fifth. Packing reaches about
+  40 cm down (`compact_reach`), so thicker fill takes more passes.
 - **Native ground** stands steeper. An over-steep face collapses into loose
   material of whatever it was made of, which then slumps.
-- **Volume is conserved per material.** The bucket can only dump what it dug,
-  and settling only moves material around.
+- **Soil is conserved per material.** Each column stores its loose soil as the
+  thickness it had in the ground, and how much room it takes up now follows from
+  that and its compaction (`DigTerrain.soil_volume`, `Soil.in_ground`).
+
+### What it looks like close up
+
+There are no image files: `SoilLook` generates two tiling detail textures
+(lumps and fine grain) when the game starts, and the ground shader
+(`shaders/terrain.gdshader`) uses them for crumbs, grain and grass blades. Chunks
+near the camera also hand the shader their soil as a texture, so the edges
+between grass and different soils are ragged instead of following the grid.
+
+Clods and stones lie on loose soil within 18 m of the camera
+(`shaders/clods.gdshader`): big ones on clay, crumbs on topsoil, none on sand or
+rolled fill. The graphics card places them, and they tumble when the soil under
+them moves. `clods_per_cell` on the `Terrain` node sets how many there are (0
+turns them off). Dry soil throws up dust where it lands or slides
+(`SoilDust`; `strength` 0 turns it off), and damp soil doesn't.
 
 Settling is a relaxation pass over neighbouring columns (including diagonals)
 that only runs over the area that is still moving, so it costs nothing once the
@@ -211,7 +240,8 @@ number. The excavator script has `MINI` and `LARGE` presets.
   rim). Once it is full it stops cutting, and the ground just resists. While
   the bucket is buried, the ground holds its load in. Out of the ground, it
   pours off whatever its tilt can't hold. Dragged heel-first along the ground,
-  the bucket pushes soil ahead of it, clear of its next cut.
+  the bucket pushes soil ahead of it, clear of its next cut, and never more than
+  it sweeps through.
 - **Things on site are solid** (`SolidBox`, `scripts/world/solid_box.gd`).
   Machines, the dump truck, the cabin and the fence are each a handful of
   boxes. A machine checks its own before it drives or moves its arm, and only
@@ -276,7 +306,7 @@ hard ground, and a rumble when soil lands.
 
 ## Tests
 
-Headless checks for the terrain (volume conservation, slope behaviour), a
+Headless checks for the terrain (no soil made or lost, slopes, bulking, slide times), a
 full scripted dig cycle on the digger, and the jobs:
 
 ```sh
@@ -289,6 +319,7 @@ godot --headless --path . -s res://tests/test_native_bridge.gd
 godot --headless --path . -s res://tests/test_dig_resistance.gd
 godot --headless --path . -s res://tests/test_weight.gd
 godot --headless --path . -s res://tests/test_solids.gd
+godot --headless --path . -s res://tests/test_shove.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
@@ -310,9 +341,9 @@ project.godot            Godot project settings
 scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
 scripts/main.gd          Active machine, camera modes, resets
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
-scripts/terrain/         Deformable terrain, soil clumps in flight, C# settling solver (optional)
+scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# settling solver (optional)
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
-shaders/                 Terrain surface shader
+shaders/                 Ground, clods and dust
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
 scripts/jobs/            Site jobs and the job panel

@@ -502,9 +502,7 @@ func _build_rig() -> void:
 ## sphere, which poked out through the bottom of the buckets.
 func _make_load(parent: Node3D, profile: PackedVector2Array, up: Vector2, half_width: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var m := _mat(Color(0.5, 0.37, 0.24), 0.0, 1.0)
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = m
+	mi.material_override = SoilLook.load_material()
 	mi.set_meta("keep", true)
 	mi.set_meta("interior", Machine._shrink(profile, 0.94))
 	mi.set_meta("up", up)

@@ -121,11 +121,9 @@ func _build_landscape() -> void:
 	var colors := PackedColorArray()
 	verts.resize(n * n)
 	colors.resize(n * n)
-	var tint := FastNoiseLite.new()
-	tint.seed = 99
-	tint.frequency = 0.01
-	var grass := Color(0.2, 0.33, 0.12)
-	var road := Color(0.42, 0.4, 0.36)
+	# Alpha is how much grass there is (see terrain.gdshader).
+	var grass := Color(Soil.COLOR_SOLID[Soil.TOPSOIL], 1.0)
+	var road := Color(0.42, 0.4, 0.36, 0.0)
 	for zi in n:
 		var z := xs[zi]
 		for xi in n:
@@ -134,7 +132,7 @@ func _build_landscape() -> void:
 			var inside := absf(x) < half - 0.01 and absf(z) < half - 0.01
 			# Under the site the landscape drops out of sight.
 			var y := _h(x, z) - (3.0 if inside else 0.03)
-			var col := grass.lerp(Color(0.28, 0.36, 0.14), tint.get_noise_2d(x, z) * 0.5 + 0.5)
+			var col := grass
 			if x > half - 0.5 and absf(z - gate_z) < 3.2:
 				col = road
 			verts[k] = Vector3(x, y, z)

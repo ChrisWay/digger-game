@@ -57,8 +57,12 @@ func edge(m) -> Vector3:
 	return m._tool_node.global_transform * m._tool.edge_local
 
 
+## All the soil there is, as the room it took up in the ground.
 func total() -> float:
-	return t.total_volume() + d.fill + big.fill + hoe.hoe_soil.fill + hoe.loader_soil.fill + p.in_flight_volume()
+	var sum: float = t.soil_volume() + Soil.in_ground(p.in_flight())
+	for b in [d.bucket_soil, big.bucket_soil, hoe.hoe_soil, hoe.loader_soil]:
+		sum += Soil.in_ground(b.load_mix)
+	return sum
 
 
 func next() -> void:

@@ -64,8 +64,9 @@ func _initialize() -> void:
 	root.add_child(main)
 
 
+## All the soil there is, as the room it took up in the ground.
 func total() -> float:
-	return t.total_volume() + d.fill + p.in_flight_volume()
+	return t.soil_volume() + Soil.in_ground(d.bucket_soil.load_mix) + Soil.in_ground(p.in_flight())
 
 
 func check(cond: bool, msg: String) -> void:
@@ -109,7 +110,8 @@ func _physics_process(_dt: float) -> bool:
 	d.bucket = lerpf(start[2], key[3], a)
 	d.slew = lerpf(start[3], key[4], a)
 	max_fill = maxf(max_fill, d.fill)
-	max_drift = maxf(max_drift, absf(total() - v0))
+	if kf % 3 == 0:  # adding up a million columns is slow
+		max_drift = maxf(max_drift, absf(total() - v0))
 	if kf >= key[0]:
 		start = [d.boom, d.stick, d.bucket, d.slew]
 		k += 1

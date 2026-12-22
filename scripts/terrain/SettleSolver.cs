@@ -14,12 +14,13 @@ public partial class SettleSolver : RefCounted
 
     public void Configure(float[] tanLoose, float[] tanSolid, float compactedStrength, float floorHeight,
         float epsilon, float cellSize, float topsoilDepth, float gravelDepth, float sandTop, float sandBottom,
-        int cells)
+        int cells, float[] swell, float[] slide, int slideRestFrames)
     {
         for (int m = 0; m < 4; m++)
         {
             _p.TanLoose[m] = tanLoose[m];
             _p.TanSolid[m] = tanSolid[m];
+            _p.Swell[m] = swell[m];
         }
         _p.CompactedStrength = compactedStrength;
         _p.FloorHeight = floorHeight;
@@ -30,6 +31,11 @@ public partial class SettleSolver : RefCounted
         _p.SandTop = sandTop;
         _p.SandBottom = sandBottom;
         _p.Cells = cells;
+        _p.SlideAccel = slide[0];
+        _p.SlideStart = slide[1];
+        _p.SlideMax = slide[2];
+        _p.SlideLayer = slide[3];
+        _p.SlideRestFrames = slideRestFrames;
         _p.Finish();
     }
 
@@ -65,9 +71,10 @@ public partial class SettleSolver : RefCounted
     /// where changed lists the window indices of the cells whose height or
     /// loose depth moved, so the caller only has to copy those back (copying
     /// every cell of a big dirty rectangle back in GDScript costs far more
-    /// than the settling itself).
+    /// than the settling itself). dt is the time each pass covers and clock
+    /// counts frames (see DigTerrain._settle_step).
     /// </summary>
-    public Godot.Collections.Array Run(Rect2I window, Rect2I active, int maxPasses,
+    public Godot.Collections.Array Run(Rect2I window, Rect2I active, int maxPasses, double dt, int clock,
         float[] height, float[] loose, float[] looseMat, float[] compaction, float[] tanCell, byte[] grass,
         float[] orig, byte[] sandMask)
     {
@@ -79,7 +86,7 @@ public partial class SettleSolver : RefCounted
         };
         var act = new GridRect(active.Position.X, active.Position.Y, active.Size.X, active.Size.Y);
         var before = SettleCore.Snapshot(win);
-        int passes = SettleCore.Run(_p, win, ref act, out GridRect dirty, maxPasses);
+        int passes = SettleCore.Run(_p, win, ref act, out GridRect dirty, maxPasses, dt, clock);
         int[] changed = SettleCore.Changed(win, dirty, before);
         return new Godot.Collections.Array
         {

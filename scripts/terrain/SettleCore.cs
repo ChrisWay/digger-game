@@ -42,9 +42,27 @@ namespace DiggerGame
         public double CellSize;
         public double TopsoilDepth, GravelDepth, SandTop, SandBottom;
         public int Cells;
+        /// <summary>Extra room each material takes up once dug (Soil.SWELL).</summary>
+        public double[] Swell = new double[4];
+        /// <summary>See DigTerrain.slide_accel and the exports after it.</summary>
+        public double SlideAccel, SlideStart, SlideMax, SlideLayer;
+        public int SlideRestFrames;
+        /// <summary>
+        /// Sliding speed (m/s) and the frame each column last moved, for the
+        /// whole terrain (not just the window), kept here between runs.
+        /// </summary>
+        public float[] SlideSpeed;
+        public int[] SlideStamp;
 
         public void Finish()
         {
+            int n = (Cells + 1) * (Cells + 1);
+            if (SlideSpeed == null || SlideSpeed.Length != n)
+            {
+                SlideSpeed = new float[n];
+                SlideStamp = new int[n];
+                System.Array.Fill(SlideStamp, -SlideRestFrames - 1);
+            }
             TanSolidMin = double.MaxValue;
             for (int m = 0; m < 4; m++)
                 TanSolidMin = System.Math.Min(TanSolidMin, TanSolid[m]);
@@ -65,13 +83,6 @@ namespace DiggerGame
         private static readonly int[] Ox = { 1, 0, 1, -1 };
         private static readonly int[] Oz = { 0, 1, 1, 1 };
 
-        /// <summary>
-        /// Runs up to maxPasses relaxation passes over active (grid coords) on
-        /// the window's arrays, in place. Stops early once at rest, or when the
-        /// moving region reaches the window's edge (the caller cuts a new
-        /// window). Returns the passes done; active is updated and dirty covers
-        /// every cell that was written to.
-        /// </summary>
         /// <summary>
         /// Copies of the per-cell values that settling can change, taken
         /// before a Run so Changed can tell which cells moved.
@@ -116,8 +127,23 @@ namespace DiggerGame
             return list.ToArray();
         }
 
-        public static int Run(SettleParams p, SettleWindow win, ref GridRect active, out GridRect dirty, int maxPasses)
+        /// <summary>
+        /// Runs up to maxPasses relaxation passes over active (grid coords) on
+        /// the window's arrays, in place. Stops early once at rest, or when the
+        /// moving region reaches the window's edge (the caller cuts a new
+        /// window). Returns the passes done; active is updated and dirty covers
+        /// every cell that was written to. dt is the time each pass covers (0:
+        /// slides are instant) and clock counts frames.
+        /// </summary>
+        public static int Run(SettleParams p, SettleWindow win, ref GridRect active, out GridRect dirty, int maxPasses,
+            double dt = 0.0, int clock = 0)
         {
+            int side = p.Cells + 1;
+            var swell = p.Swell;
+            var slideSpeed = p.SlideSpeed;
+            var slideStamp = p.SlideStamp;
+            double flux = p.SlideLayer / p.CellSize * dt;
+            double gather = p.SlideAccel * dt * maxPasses;
             int cells = p.Cells;
             int w = win.Rect.W;
             int x0 = win.Rect.X, z0 = win.Rect.Z;
@@ -166,6 +192,21 @@ namespace DiggerGame
                                 lo = a;
                                 diff = -diff;
                             }
+                            // Material on the move picks up speed; it starts from
+                            // rest again once it has stood still for a while.
+                            double limit = double.PositiveInfinity, speed = 0.0;
+                            int gHi = 0, gLo = 0;
+                            if (dt > 0.0)
+                            {
+                                int ga = z * side + x, gb = bz * side + bx;
+                                gHi = hi == a ? ga : gb;
+                                gLo = hi == a ? gb : ga;
+                                int stamp = slideStamp[gHi];
+                                speed = clock - stamp <= p.SlideRestFrames ? slideSpeed[gHi] : p.SlideStart;
+                                if (stamp != clock)
+                                    speed = System.Math.Min(speed + gather, p.SlideMax);
+                                limit = speed * flux;
+                            }
                             double moved = 0.0;
                             // Over-steep native face breaks off into loose material.
                             double solidTop = (double)height[hi] - loose[hi];
@@ -180,11 +221,21 @@ namespace DiggerGame
                                         System.Math.Max(solidTop - p.FloorHeight, 0.0));
                                     if (c > p.Epsilon)
                                     {
-                                        loose[hi] = (float)(loose[hi] + c);
+                                        moved = c;
+                                        // It bulks up as it breaks, so no faster than it can slide.
+                                        double gain = swell[mat];
+                                        c = System.Math.Min(c, limit / (1.0 + gain));
+                                        if (compaction[hi] > 0.0f)
+                                        {
+                                            double room = SpareRoom(p, hi, looseMat);
+                                            compaction[hi] = (float)(compaction[hi] * (room / (room + c * gain)));
+                                        }
+                                        loose[hi] = (float)(loose[hi] + c * (1.0 + gain));
+                                        height[hi] = (float)(height[hi] + c * gain);
                                         looseMat[hi * 4 + mat] = (float)(looseMat[hi * 4 + mat] + c);
                                         grass[hi] = 0;
                                         UpdateTan(p, hi, loose, looseMat, compaction, tanCell);
-                                        moved = c;
+                                        diff = (double)height[hi] - height[lo];
                                     }
                                 }
                             }
@@ -195,22 +246,42 @@ namespace DiggerGame
                                 double m = System.Math.Min((diff - limL) * 0.5, loose[hi]);
                                 if (m > 0.0)
                                 {
+                                    moved = System.Math.Max(moved, m);
+                                    m = System.Math.Min(m, limit);
                                     double f = m / loose[hi];
+                                    // Whatever packing it had is lost on the way down.
+                                    double gain = 0.0, room = 0.0, spare = 0.0;
                                     for (int q = 0; q < 4; q++)
                                     {
                                         double mv = looseMat[hi * 4 + q] * f;
+                                        double sw = swell[q];
+                                        room += looseMat[lo * 4 + q] * sw;
+                                        spare += mv * sw;
+                                        gain += mv * (1.0 + sw);
                                         looseMat[hi * 4 + q] = (float)(looseMat[hi * 4 + q] - mv);
                                         looseMat[lo * 4 + q] = (float)(looseMat[lo * 4 + q] + mv);
                                     }
-                                    compaction[lo] = (float)(compaction[lo] * (loose[lo] / (loose[lo] + m)));
+                                    if (compaction[lo] > 0.0f)
+                                        compaction[lo] = (float)(compaction[lo] * (room / (room + spare)));
                                     height[hi] = (float)(height[hi] - m);
                                     loose[hi] = (float)(loose[hi] - m);
-                                    height[lo] = (float)(height[lo] + m);
-                                    loose[lo] = (float)(loose[lo] + m);
+                                    height[lo] = (float)(height[lo] + gain);
+                                    loose[lo] = (float)(loose[lo] + gain);
                                     grass[lo] = 0;
                                     UpdateTan(p, lo, loose, looseMat, compaction, tanCell);
-                                    moved = System.Math.Max(moved, m);
+                                    // What it lands on is carried along.
+                                    if (dt > 0.0 && (clock - slideStamp[gLo] > p.SlideRestFrames
+                                        || slideSpeed[gLo] < speed))
+                                    {
+                                        slideSpeed[gLo] = (float)speed;
+                                        slideStamp[gLo] = clock;
+                                    }
                                 }
+                            }
+                            if (moved > 0.0 && dt > 0.0)
+                            {
+                                slideSpeed[gHi] = (float)speed;
+                                slideStamp[gHi] = clock;
                             }
                             if (moved > 0.0)
                             {
@@ -254,20 +325,35 @@ namespace DiggerGame
             return Clay;
         }
 
+        /// <summary>Extra thickness a column's loose material has when fully loose.</summary>
+        private static double SpareRoom(SettleParams p, int i, float[] looseMat)
+        {
+            double w = 0.0;
+            for (int m = 0; m < 4; m++)
+                w += looseMat[i * 4 + m] * p.Swell[m];
+            return w;
+        }
+
         private static void UpdateTan(SettleParams p, int i, float[] loose, float[] looseMat, float[] compaction,
             float[] tanCell)
         {
-            double t = loose[i];
-            if (t <= 1e-6)
+            if (loose[i] <= 1e-6)
             {
                 tanCell[i] = (float)p.TanLoose[Topsoil];
                 return;
             }
-            double acc = 0.0, accS = 0.0;
+            double t = 0.0, acc = 0.0, accS = 0.0;
             for (int m = 0; m < 4; m++)
             {
-                acc += p.TanLoose[m] * looseMat[i * 4 + m];
-                accS += p.TanSolid[m] * looseMat[i * 4 + m];
+                double v = looseMat[i * 4 + m];
+                t += v;
+                acc += p.TanLoose[m] * v;
+                accS += p.TanSolid[m] * v;
+            }
+            if (t <= 0.0)
+            {
+                tanCell[i] = (float)p.TanLoose[Topsoil];
+                return;
             }
             double c = compaction[i];
             tanCell[i] = (float)((acc + (accS * p.CompactedStrength - acc) * c) / t);

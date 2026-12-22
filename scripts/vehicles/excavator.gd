@@ -664,9 +664,7 @@ func _build_bucket_mesh(parent: Node3D, mat: Material, edge_mat: Material, u: fl
 	# Load of soil inside the bucket, shaped to the inside of the shell
 	# (see _load_shape), rebuilt as the fill changes.
 	_load_mesh = MeshInstance3D.new()
-	var soil := _mat(Color(0.5, 0.37, 0.24), 0.0, 1.0)
-	soil.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_load_mesh.material_override = soil
+	_load_mesh.material_override = SoilLook.load_material()
 	_load_mesh.set_meta("keep", true)
 	_load_mesh.visible = false
 	parent.add_child(_load_mesh)

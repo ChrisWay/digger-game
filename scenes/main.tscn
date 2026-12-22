@@ -1,4 +1,4 @@
-[gd_scene load_steps=25 format=3]
+[gd_scene load_steps=26 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="0_main"]
 [ext_resource type="Script" path="res://scripts/terrain/dig_terrain.gd" id="1_terrain"]
@@ -19,6 +19,7 @@
 [ext_resource type="Script" path="res://scripts/vehicles/roller.gd" id="16_roller"]
 [ext_resource type="Script" path="res://scripts/jobs/compact_job.gd" id="17_compact"]
 [ext_resource type="Script" path="res://scripts/world/scenery.gd" id="18_scenery"]
+[ext_resource type="Script" path="res://scripts/terrain/soil_dust.gd" id="19_dust"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.82, 1)
@@ -62,6 +63,10 @@ terrain_path = NodePath("../Terrain")
 
 [node name="SoilParticles" type="MultiMeshInstance3D" parent="."]
 script = ExtResource("6_particles")
+terrain_path = NodePath("../Terrain")
+
+[node name="SoilDust" type="MultiMeshInstance3D" parent="."]
+script = ExtResource("19_dust")
 terrain_path = NodePath("../Terrain")
 
 [node name="Machines" type="Node3D" parent="."]
