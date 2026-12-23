@@ -184,9 +184,8 @@ func _support_polygon() -> PackedVector2Array:
 	return PackedVector2Array([Vector2(-w, -hb), Vector2(w, -hb), Vector2(rw, rear), Vector2(-rw, rear)])
 
 
-func empty_buckets() -> void:
-	loader_soil.empty()
-	hoe_soil.empty()
+func buckets() -> Array[BucketSoil]:
+	return [loader_soil, hoe_soil]
 
 
 func get_focus_point() -> Vector3:

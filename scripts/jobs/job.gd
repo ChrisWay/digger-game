@@ -13,6 +13,10 @@ var progress := 0.0      ## 0..1
 var done := false
 var elapsed := 0.0
 var _check_timer := 0.0
+## Height of the ground under each marker when it was put up, in that order,
+## so they stay put when a saved site is opened after digging around them.
+var _marked := PackedFloat32Array()
+var _marks_used := 0
 var _marker_mat: StandardMaterial3D
 var _rope_mat: StandardMaterial3D
 
@@ -28,14 +32,42 @@ func setup(t: DigTerrain) -> void:
 	_rope_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 
-## Called when the job becomes active (and after a site reset).
+## Called when the job becomes active (and after a site reset). Subclasses add
+## what is delivered to the site for it.
 func start() -> void:
 	progress = 0.0
 	done = false
 	elapsed = 0.0
+	_marked.clear()
+	_mark_out()
+
+
+## How far along the job is, to keep in a file.
+func save_state() -> Dictionary:
+	return {"progress": progress, "done": done, "elapsed": elapsed, "marked": _marked.duplicate()}
+
+
+## Carries on from [method save_state] on ground that has been put back too, so
+## nothing is delivered again.
+func resume(state: Dictionary) -> void:
+	progress = state.progress
+	done = state.done
+	elapsed = state.elapsed
+	_marked = state.marked.duplicate()
+	_mark_out()
+
+
+func _mark_out() -> void:
 	for c in get_children():
 		c.queue_free()
+	_marks_used = 0
+	_survey()
 	_build_markers()
+
+
+## Works out which ground the job covers. Must not change the ground.
+func _survey() -> void:
+	pass
 
 
 func _physics_process(delta: float) -> void:
@@ -88,6 +120,13 @@ func _build_markers() -> void:
 
 # --- marker helpers -----------------------------------------------------
 
+func _ground_at(pos: Vector3) -> float:
+	if _marks_used == _marked.size():
+		_marked.append(terrain.get_height_at(pos))
+	_marks_used += 1
+	return _marked[_marks_used - 1]
+
+
 func _peg(pos: Vector3, height := 0.9) -> void:
 	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
@@ -97,12 +136,12 @@ func _peg(pos: Vector3, height := 0.9) -> void:
 	mi.mesh = cm
 	mi.material_override = _marker_mat
 	add_child(mi)
-	mi.global_position = Vector3(pos.x, terrain.get_height_at(pos) + height * 0.5 - 0.1, pos.z)
+	mi.global_position = Vector3(pos.x, _ground_at(pos) + height * 0.5 - 0.1, pos.z)
 
 
 func _rope(a: Vector3, b: Vector3, h := 0.5) -> void:
-	var pa := Vector3(a.x, terrain.get_height_at(a) + h, a.z)
-	var pb := Vector3(b.x, terrain.get_height_at(b) + h, b.z)
+	var pa := Vector3(a.x, _ground_at(a) + h, a.z)
+	var pb := Vector3(b.x, _ground_at(b) + h, b.z)
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.015, 0.015, pa.distance_to(pb))

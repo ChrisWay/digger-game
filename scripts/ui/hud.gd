@@ -22,7 +22,7 @@ var _stab: ColorRect
 var _warn: Label
 var _stats: Label
 var _notice: Label
-var _notice_for := 0.0
+var _notice_time := 0.0
 ## Set by main: the job board, for the active job's target level.
 var job_board: Node
 ## Height taken up at the bottom of the screen by the lesson panel.
@@ -33,7 +33,7 @@ var _grade_ground: Label
 
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
-Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscreen   F3 stats   H hide help   Esc levels
+Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscreen   F3 stats   H hide help   Esc menu
             Bars: bucket load, stability (Backspace rights a tipped machine)
 P           pump out water near by (B on a gamepad), again to pick the pump up"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
@@ -69,14 +69,21 @@ func _ready() -> void:
 	_stab.size = Vector2(0, 10)
 	_stab_bg.add_child(_stab)
 	_warn = _make_label(Vector2(480, 34), 20)
-	_notice = _make_label(Vector2.ZERO, 22)
-	_notice.anchor_right = 1.0
-	_notice.anchor_top = 0.3
-	_notice.anchor_bottom = 0.3
-	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_stats = _make_label(Vector2(14, 0), 14)
 	_stats.visible = false
 	_build_grade_panel()
+	_notice = _make_label(Vector2.ZERO, 20)
+	_notice.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_notice.offset_top = 290
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_notice.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+
+
+## Shows [param text] in the middle of the screen for a while. Empty text
+## clears it.
+func notice(text: String, seconds := 4.0) -> void:
+	_notice.text = text
+	_notice_time = seconds
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -133,16 +140,10 @@ func _make_label(pos: Vector2, font_size: int) -> Label:
 	return l
 
 
-## Says something for a few seconds.
-func show_notice(text: String) -> void:
-	_notice.text = text
-	_notice_for = 3.0
-
-
 func _process(delta: float) -> void:
+	_notice_time -= delta
+	_notice.modulate.a = clampf(_notice_time * 2.0, 0.0, 1.0)
 	var free := mode == 2
-	_notice_for -= delta
-	_notice.visible = _notice_for > 0.0
 	var fill := 0.0
 	var cap := 1.0
 	var what := ""

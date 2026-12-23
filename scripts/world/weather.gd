@@ -41,6 +41,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		raining = not raining
 
 
+## How wet the ground is belongs to the ground: see [method DigTerrain.save_state].
+func save_state() -> Dictionary:
+	return {"raining": raining}
+
+
+func load_state(state: Dictionary) -> void:
+	raining = state.get("raining", false)
+	_gloom = 1.0 if raining else 0.0
+
+
 func _process(delta: float) -> void:
 	if raining:
 		_terrain.moisture = _terrain.moisture + delta / wet_up_time

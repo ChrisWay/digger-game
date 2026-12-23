@@ -62,6 +62,18 @@ func empty_bucket() -> void:
 	bucket_changed.emit(bucket_fill, bucket_capacity)
 
 
+func save_state() -> Dictionary:
+	return {"load": bucket_mix.duplicate()}
+
+
+func load_state(state: Dictionary) -> void:
+	empty_bucket()
+	if not state.is_empty():
+		bucket_mix.assign(state.load)
+		bucket_fill = Soil.total(bucket_mix)
+		bucket_changed.emit(bucket_fill, bucket_capacity)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not enabled:
 		return

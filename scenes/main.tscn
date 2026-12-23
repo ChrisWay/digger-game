@@ -1,4 +1,4 @@
-[gd_scene load_steps=30 format=3]
+[gd_scene load_steps=29 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="0_main"]
 [ext_resource type="Script" path="res://scripts/terrain/dig_terrain.gd" id="1_terrain"]
@@ -24,6 +24,7 @@
 [ext_resource type="Script" path="res://scripts/ui/lesson_panel.gd" id="21_lesson"]
 [ext_resource type="Script" path="res://scripts/ui/level_menu.gd" id="22_menu"]
 [ext_resource type="Script" path="res://scripts/world/site_water.gd" id="23_water"]
+[ext_resource type="Script" path="res://scripts/site/sites.gd" id="23_sites"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.82, 1)
@@ -181,6 +182,9 @@ truck_path = NodePath("../DumpTruck")
 terrain_path = NodePath("../Terrain")
 camera_rig_path = NodePath("../CameraRig")
 
+[node name="Sites" type="Node" parent="."]
+script = ExtResource("23_sites")
+
 [node name="LessonPanel" type="CanvasLayer" parent="."]
 script = ExtResource("21_lesson")
 career_path = NodePath("../Career")
@@ -188,3 +192,4 @@ career_path = NodePath("../Career")
 [node name="LevelMenu" type="CanvasLayer" parent="."]
 script = ExtResource("22_menu")
 career_path = NodePath("../Career")
+sites_path = NodePath("../Sites")

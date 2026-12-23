@@ -16,13 +16,12 @@ var _over := 0
 var level := 0.0
 
 
-func start() -> void:
+func _survey() -> void:
 	_cells = _cells_in_rect(global_position, size)
 	var avg := 0.0
 	for i in _cells:
 		avg += terrain.orig[i]
 	level = avg / maxf(_cells.size(), 1) - depth
-	super()
 
 
 func grade_target() -> Dictionary:
