@@ -11,6 +11,8 @@ shader_type spatial;
 
 render_mode diffuse_burley;
 
+#include "marks.gdshaderinc"
+
 // Slope of the bumps in red and green, height in blue.
 uniform sampler2D lumps_tex : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 uniform sampler2D grain_tex : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
@@ -36,6 +38,7 @@ uniform float wetness = 0.0;
 uniform sampler2D water_tex : filter_linear, repeat_disable, hint_default_black;
 uniform float water_first = 0.0;
 uniform float water_size = 1.0;
+uniform float tread_depth = 0.022; // m, at its deepest
 
 // Grade overlay for the active dig/level job (set by the job board). Inside
 // the footprint the ground is tinted by how far it is from the target level:
@@ -182,13 +185,33 @@ void fragment() {
 	}
 	ground.rgb = to_linear(ground.rgb);
 
+	// Tracks and tyres: the print's own slopes, and how worn the ground is.
+	vec2 mark = vec2(0.0);
+	vec3 dent = vec3(0.0);
+	// Off to the side by a blade or a crumb, so the edges aren't ruled lines.
+	vec2 crumb = (vec2(grain.w, texture(grain_tex, world_pos.zx * 1.3).b) - 0.5) * 0.045;
+	vec3 place = marks_place(world_pos.xz + crumb);
+	if (place.z >= 0.0) {
+		float per_metre = MARKS_INNER / (MARKS_INNER + 2.0 * MARKS_BORDER) / MARKS_TILE;
+		vec2 mdx = pdx.xz * per_metre;
+		vec2 mdy = pdy.xz * per_metre;
+		float texel = 1.0 / (MARKS_INNER + 2.0 * MARKS_BORDER);
+		mark = textureGrad(marks_tex, place, mdx, mdy).rg;
+		float px = textureGrad(marks_tex, place + vec3(texel, 0.0, 0.0), mdx, mdy).r;
+		float pz = textureGrad(marks_tex, place + vec3(0.0, texel, 0.0), mdx, mdy).r;
+		dent = vec3(px - mark.x, 0.0, pz - mark.x) * tread_depth * MARKS_INNER / MARKS_TILE;
+		mark *= smoothstep(0.3, 0.7, n.y);
+	}
+
 	// Bare soil: lumps with dark gaps where it is loose, fine grain all over.
-	float lumpy = kind.x * mix(0.4, 1.0, kind.y);
+	float lumpy = kind.x * mix(0.4, 1.0, kind.y) * (1.0 - 0.75 * smoothstep(0.0, 0.4, mark.y));
 	vec3 soil = ground.rgb;
 	soil *= 1.0 + (grain.w - 0.5) * 0.75;
 	soil *= mix(1.0, 0.3 + 1.05 * lumps.w, lumpy);
 	soil *= 1.0 + (patches - 0.5) * patch_strength * 2.0;
 	vec3 tilt = grain.xyz * 0.45 + lumps.xyz * 1.8 * lumpy;
+	// Packed soil is darker, and darkest down in the tread.
+	soil *= (1.0 - 0.12 * smoothstep(0.0, 0.5, mark.y)) * (1.0 - 0.42 * mark.x);
 	soil *= mix(1.0, 0.55, wet);
 
 	// Grass: clumps of light and dark blades, drier in patches. It ends in a
@@ -199,11 +222,17 @@ void fragment() {
 	vec3 grass = mix(grass_dark, grass_light, clamp(blades * 1.5 - 0.45 + (tufts - 0.5) * 0.3, 0.0, 1.0));
 	grass = mix(grass, grass_dry, dry * 0.35 * blades);
 	grass *= 1.0 + (patches - 0.5) * patch_strength * 3.0;
+	// Flattened blades are paler, with dark dents where the tread dug in.
+	grass = mix(grass, mix(grass_light, grass_dry, 0.55) * (0.5 + 0.6 * blades), 0.7 * smoothstep(0.0, 0.35, mark.y));
+	grass *= 1.0 - 0.55 * mark.x;
 	grass *= mix(1.0, 0.7, wet);
 	float g = smoothstep(0.42, 0.58, ground.a + (blades - 0.5) * 0.6 * step(ground.a, 0.99));
 
+	// Worn through to the soil, first where the tread presses.
+	g *= 1.0 - smoothstep(0.42, 0.62, mark.y * 0.8 + mark.x * 0.22 + (blades - 0.5) * 0.45 * step(0.01, mark.y));
+
 	vec3 base = mix(soil, grass, g);
-	tilt = mix(tilt, grain.xyz * 0.9, g);
+	tilt = mix(tilt, grain.xyz * 0.9, g) + dent * mix(1.0, 0.7, g);
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n + tilt), 0.0)).xyz);
 	if (grade_enabled) {
 		vec4 t = grade_tint();

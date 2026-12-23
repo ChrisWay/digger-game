@@ -113,7 +113,8 @@ Machines %.2f ms   soil clumps %.2f ms (%d in flight)   per frame
 Settling (%s, %.2f cm cells): %.2f ms, %d passes, now %d x %d, %d regions, %d cells
 Rain/drying re-check %.2f ms   C# cells copied back %d
 Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)
-Water: %.2f ms, drawing %.2f ms, %d tiles moving of %d, at %d%% speed""" % [
+Water: %.2f ms, drawing %.2f ms, %d tiles moving of %d, at %d%% speed
+Track marks: %.2f ms, %d tiles""" % [
 		1000.0 / maxf(Engine.get_frames_per_second(), 1.0), Engine.get_frames_per_second(),
 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
@@ -126,7 +127,8 @@ Water: %.2f ms, drawing %.2f ms, %d tiles moving of %d, at %d%% speed""" % [
 		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(), _terrain.stats_wait,
 		water.stats_ms if water else 0.0, water.stats_draw_ms if water else 0.0,
 		water._awake.size() if water else 0, water.wet_tiles().size() if water else 0,
-		roundi(water.stats_rate * 100.0) if water else 0]
+		roundi(water.stats_rate * 100.0) if water else 0,
+		_terrain.marks.stats_ms if _terrain.marks else 0.0, _terrain.marks.tile_count() if _terrain.marks else 0]
 
 
 func _make_label(pos: Vector2, font_size: int) -> Label:

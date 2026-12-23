@@ -552,6 +552,9 @@ func _build_undercarriage(u: float) -> void:
 		var around := 4.0 * half + TAU * r
 		var count := roundi(around / ((0.07 if steel_tracks else 0.1) * u))
 		var pitch := around / count
+		_treads.append(GroundMarks.Tread.new(
+				GroundMarks.Kind.STEEL_TRACK if steel_tracks else GroundMarks.Kind.RUBBER_TRACK,
+				Vector3(x, 0.0, 0.0), track_width, pitch, 1.0 if steel_tracks else 0.8, half * 2.0))
 		var pad := Node3D.new()
 		var pad_mat: Material = _mats.worn if steel_tracks else _mats.rubber
 		if steel_tracks:

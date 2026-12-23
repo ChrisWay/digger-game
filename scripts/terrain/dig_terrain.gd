@@ -108,6 +108,8 @@ signal soil_slid(pos: Vector3, drop: float, material: int)
 
 ## The water on site, if there is any to be had. Set by [SiteWater].
 var water: SiteWater
+## What has been driven over it. Set by [GroundMarks].
+var marks: GroundMarks
 
 var verts_per_side: int
 var height := PackedFloat32Array() ## total surface height per vertex

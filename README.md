@@ -202,7 +202,8 @@ sitting on **undisturbed** native ground.
 - **Water** collects in pits, trenches and ruts while it rains: see
   "How the water works" below.
 - **Tracks and tyres** sink into loose material (up to 25 cm) and shove it
-  out to the sides, leaving ruts. Native ground is firm.
+  out to the sides, leaving ruts. Native ground is firm, so there they only
+  leave marks: see "Track and tyre marks" below.
 - **Compaction**: every loose column also stores how compacted it is (0 to
   1). Each pass of a track, tyre or roller drum adds a bit (tracks 0.15,
   tyres 0.22, the roller 0.2 static or 0.5 vibrating). Compacted fill stands
@@ -233,6 +234,28 @@ rolled fill. The graphics card places them, and they tumble when the soil under
 them moves. `clods_per_cell` on the `Terrain` node sets how many there are (0
 turns them off). Dry soil throws up dust where it lands or slides
 (`SoilDust`; `strength` 0 turns it off), and damp soil doesn't.
+
+### Track and tyre marks
+
+Everything that drives leaves the print of its own tread: the bars of a rubber
+track, the grousers of a steel one, the chevrons of a tyre. On grass one pass
+flattens a pale strip with dents in it. More passes wear it down to the soil, and
+turning on the spot tears it up at once. Wet and loose ground takes a deeper
+print, and the roller's drum irons prints out. The dump truck leaves them too.
+
+`GroundMarks` (`scripts/world/ground_marks.gd`) splits the site into 4 m tiles and
+gives a tile a picture (1.7 cm per texel) when something first drives over it. It
+holds how deep the tread pressed and how worn the surface is. The ground
+shader turns that into slopes, flattened grass and bare soil
+(`shaders/marks.gdshaderinc`), and clods that were driven over are left out. A
+print is made where a track or tyre has just left the ground. Marks are only for show:
+they don't move soil or change how the ground behaves.
+
+Marks go where the ground has risen or fallen by about 2 cm since (`buried_at`), so
+digging, tipping and slides wipe them. They are kept with a saved site. At most
+256 tiles (`MAX_TILES`, a quarter of the site) have marks, and then the ones driven
+over longest ago go. `strength` on the `Marks` node sets how strong they are (0 turns them
+off). How fast grass wears is a guess.
 
 Settling is a relaxation pass over neighbouring columns (including diagonals)
 that only runs over the area that is still moving, so it costs nothing once the
@@ -292,6 +315,7 @@ The F3 overlay shows:
 - settling time, passes, regions and cells;
 - rain re-check time and the cells the C# solver copied back;
 - mesh rebuilds;
+- track marks: time and tiles;
 - water: time, tiles moving, and how fast it runs compared with real time.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
@@ -488,6 +512,7 @@ godot --headless --path . -s res://tests/test_menu.gd
 godot --headless --path . -s res://tests/test_water.gd
 godot --headless --path . -s res://tests/test_sites.gd
 godot --headless --path . -s res://tests/test_models.gd
+godot --headless --fixed-fps 60 --path . -s res://tests/test_marks.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
@@ -511,14 +536,14 @@ scripts/main.gd          Active machine, camera modes, resets, starting levels, 
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
 scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# settling solver (optional)
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
-shaders/                 Ground, clods, dust and water
+shaders/                 Ground, track marks, clods, dust and water
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
 scripts/jobs/            Site jobs and the job panel
 scripts/career/          Levels, unlocking, stars and saved progress
 scripts/site/            Saved free dig sites
 scripts/training/        Training lessons and their steps
-scripts/world/           Weather (rain, wetness), water and pumps, scenery
+scripts/world/           Weather (rain, wetness), water and pumps, track and tyre marks, scenery
 scripts/audio/           Procedural machine sound
 scripts/ui/              HUD, help, level menu, lesson panel and control diagram
 tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
