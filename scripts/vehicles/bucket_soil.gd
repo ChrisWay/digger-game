@@ -14,6 +14,9 @@ var capacity := 0.06
 const HEAP := 1.15
 ## Pressure (Pa) undisturbed clay holds before a tool breaks through (GUESS).
 const BEARING_PRESSURE := 300000.0
+## Force it takes to cut undisturbed clay, per m^2 of the slice taken (Pa). A
+## GUESS within the usual range for digging firm soil (50 to 200 kPa).
+const CUT_PRESSURE := 90000.0
 var width := 0.45
 ## Cutting edge centre, in the bucket node's local space.
 var edge_local := Vector3.ZERO
@@ -76,7 +79,9 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 		var side := xf.basis.x.normalized()
 		var n := maxi(1, int(ceil(width / 0.5)))
 		var r := width / (2.0 * n) * 1.3
-		var scooping := vel.normalized().dot(mouth) > -0.2
+		# A full bucket can't scoop. Pulled on along the ground it ploughs: soil
+		# boils up ahead of it.
+		var scooping := vel.normalized().dot(mouth) > -0.2 and fill < capacity * HEAP * 0.999
 		var flat := Vector3(vel.x, 0.0, vel.z)
 		# Heel-first or sideways, the bucket can only shove soil along the
 		# ground ahead of it (back-dragging). Pressed mostly straight down
@@ -272,10 +277,30 @@ func bearing(node: Node3D, terrain: DigTerrain, dir: Vector3) -> float:
 	var tooth := tooth_local if tooth_local != Vector3.ZERO else edge_local
 	var teeth := maxf(d.dot(tooth.normalized()), 0.0)
 	var mouth := maxf(d.dot(mouth_local.normalized()), 0.0)
-	# Face that bears on the ground: a thin strip teeth first, just the rim
-	# mouth first, the whole shell otherwise.
-	var face := width * edge_local.length() * lerpf(1.0, 0.12, teeth * teeth) * lerpf(1.0, 0.35, mouth * mouth)
-	return BEARING_PRESSURE * ground.y * (1.0 + 2.0 * ground.x / width) * face
+	# What bears on the ground is a thin strip teeth first, the whole shell
+	# heel first or sideways, and just the rim when it is pressed down mouth
+	# first.
+	var length := edge_local.length()
+	var shell := BEARING_PRESSURE * (1.0 + 2.0 * ground.x / width) * width * length
+	var strip := 0.12 * BEARING_PRESSURE * (1.0 + 2.0 * minf(ground.x / width, 0.5)) * width * length
+	# Pulled along mouth first it cuts a slice as deep as it is buried. A full
+	# bucket has to push the slice out of the way too.
+	var full := clampf(fill / maxf(capacity, 1e-6), 0.0, 1.0)
+	var cut := CUT_PRESSURE * width * minf(ground.x, length) * (1.0 + 0.5 * full * full)
+	var down := maxf(-dir.normalized().y, 0.0)
+	var t := teeth * teeth
+	var m := mouth * mouth
+	return ground.y * (strip * t + shell * maxf(1.0 - t - m, 0.0) + lerpf(cut, shell * 0.35, down * down) * m)
+
+
+## How much of a move in world direction [param dir] is teeth first or mouth
+## first (1), rather than sideways or heel first (0).
+func cutting(node: Node3D, dir: Vector3) -> float:
+	var d := (node.global_basis.orthonormalized().inverse() * dir).normalized()
+	var tooth := tooth_local if tooth_local != Vector3.ZERO else edge_local
+	var teeth := maxf(d.dot(tooth.normalized()), 0.0)
+	var mouth := maxf(d.dot(mouth_local.normalized()), 0.0)
+	return clampf(teeth * teeth + mouth * mouth, 0.0, 1.0)
 
 
 ## Removes [param amount] m^3 in proportion to the load's mix and returns the

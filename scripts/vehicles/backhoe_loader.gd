@@ -112,8 +112,12 @@ func _ready() -> void:
 	operating_mass = 8000.0
 	rock_hz = 1.7
 	_j_slew.ramp = slew_ramp
+	_j_slew.push = 0.1
 	for j: ArmJoint in [_j_lift, _j_tilt, _j_boom, _j_stick, _j_bucket]:
 		j.ramp = arm_ramp
+	_j_stick.push = stick_push
+	_j_bucket.push = bucket_push
+	_j_tilt.push = bucket_push
 	loader_soil.capacity = loader_capacity
 	loader_soil.width = loader_bucket_width
 	loader_soil.edge_local = Vector3(0.0, -0.38, -loader_bucket_depth)
@@ -203,6 +207,11 @@ func _pose_names() -> Array[StringName]:
 ## True once the stabilisers are down and the backhoe can dig.
 func braced() -> bool:
 	return rear_mode and _stab_extend > 0.95
+
+
+## The feet of the stabilisers bite like tracks.
+func _on_tyres() -> bool:
+	return not braced()
 
 
 func control_layout() -> Array[Dictionary]:

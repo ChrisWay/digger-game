@@ -102,8 +102,11 @@ func _ready() -> void:
 	super()
 	_apply_preset()
 	_j_slew.ramp = slew_ramp
+	_j_slew.push = 0.1
 	for j: ArmJoint in [_j_boom, _j_stick, _j_bucket]:
 		j.ramp = arm_ramp
+	_j_stick.push = stick_push
+	_j_bucket.push = bucket_push
 	_foot_half_length = track_length * 0.5
 	_foot_half_width = track_gauge * 0.5
 	bucket_soil.capacity = bucket_capacity
