@@ -31,6 +31,11 @@ uniform float patch_scale = 0.35;
 uniform float patch_strength = 0.12;
 // 0 dry .. 1 soaked: wet soil is darker and shinier.
 uniform float wetness = 0.0;
+// Depth of the water standing on the ground (see SiteWater), and where it is:
+// soil under water and along the shore is soaked.
+uniform sampler2D water_tex : filter_linear, repeat_disable, hint_default_black;
+uniform float water_first = 0.0;
+uniform float water_size = 1.0;
 
 // Grade overlay for the active dig/level job (set by the job board). Inside
 // the footprint the ground is tinted by how far it is from the target level:
@@ -152,6 +157,8 @@ void fragment() {
 	vec3 n = normalize(world_normal);
 	vec3 w = pow(abs(n), vec3(4.0));
 	w /= (w.x + w.y + w.z);
+	vec2 water_uv = (world_pos.xz - water_first) / water_size + 0.5 / vec2(textureSize(water_tex, 0));
+	float wet = max(wetness, smoothstep(0.0, 0.004, textureLod(water_tex, water_uv, 0.0).r));
 	vec3 pdx = dFdx(world_pos);
 	vec3 pdy = dFdy(world_pos);
 	float patches = fbm(world_pos.xz * patch_scale);
@@ -180,7 +187,7 @@ void fragment() {
 	soil *= mix(1.0, 0.3 + 1.05 * lumps.w, lumpy);
 	soil *= 1.0 + (patches - 0.5) * patch_strength * 2.0;
 	vec3 tilt = grain.xyz * 0.45 + lumps.xyz * 1.8 * lumpy;
-	soil *= mix(1.0, 0.55, wetness);
+	soil *= mix(1.0, 0.55, wet);
 
 	// Grass: clumps of light and dark blades, drier in patches. It ends in a
 	// ragged edge instead of fading into the soil.
@@ -190,7 +197,7 @@ void fragment() {
 	vec3 grass = mix(grass_dark, grass_light, clamp(blades * 1.5 - 0.45 + (tufts - 0.5) * 0.3, 0.0, 1.0));
 	grass = mix(grass, grass_dry, dry * 0.35 * blades);
 	grass *= 1.0 + (patches - 0.5) * patch_strength * 3.0;
-	grass *= mix(1.0, 0.7, wetness);
+	grass *= mix(1.0, 0.7, wet);
 	float g = smoothstep(0.42, 0.58, ground.a + (blades - 0.5) * 0.6 * step(ground.a, 0.99));
 
 	vec3 base = mix(soil, grass, g);
@@ -203,6 +210,6 @@ void fragment() {
 		EMISSION = t.rgb * t.a * 0.12;
 	}
 	ALBEDO = base;
-	ROUGHNESS = mix(0.95, mix(0.45, 0.8, grain.w), wetness * (1.0 - g * 0.6));
-	SPECULAR = mix(0.2, 0.45, wetness);
+	ROUGHNESS = mix(0.95, mix(0.45, 0.8, grain.w), wet * (1.0 - g * 0.6));
+	SPECULAR = mix(0.2, 0.45, wet);
 }

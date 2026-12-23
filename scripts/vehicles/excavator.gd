@@ -136,6 +136,7 @@ func _apply_preset() -> void:
 			bucket_speed_deg = 45.0
 			breakout_rate = 1.2
 			max_climb_deg = 30.0
+			max_wade = 1.2
 			arm_ramp = 0.28
 			slew_ramp = 0.6
 			track_ramp = 0.9
@@ -144,6 +145,7 @@ func _apply_preset() -> void:
 			stick = -100.0
 		Preset.MINI:
 			display_name = "Mini digger"
+			max_wade = 0.5
 
 
 # --------------------------------------------------------------------------

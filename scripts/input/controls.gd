@@ -45,6 +45,7 @@ const BINDINGS := {
 	"next_job": [[KEY_M], [], []],
 	"menu": [[KEY_ESCAPE], [JOY_BUTTON_START], []],
 	"toggle_rain": [[KEY_R], [], []],
+	"pump": [[KEY_P], [JOY_BUTTON_B], []],
 	"reset_terrain": [[KEY_F5], [], []],
 	"recover_machine": [[KEY_BACKSPACE], [], []],
 	"toggle_help": [[KEY_H], [], []],
@@ -61,7 +62,7 @@ const PAD_LABELS := {
 	"boom_up": "right stick ↓", "boom_down": "right stick ↑",
 	"bucket_curl": "right stick ←", "bucket_dump": "right stick →",
 	"blade_up": "D-pad ↑", "blade_down": "D-pad ↓",
-	"swap_seat": "X", "camera_cycle": "Back", "switch_machine": "Y", "menu": "Start",
+	"swap_seat": "X", "camera_cycle": "Back", "switch_machine": "Y", "menu": "Start", "pump": "B",
 }
 const PAD_LABELS_WHEELED := {
 	"drive_forward": "RT", "drive_back": "LT", "turn_left": "left stick ←", "turn_right": "left stick →",

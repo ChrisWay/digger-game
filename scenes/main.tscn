@@ -1,4 +1,4 @@
-[gd_scene load_steps=29 format=3]
+[gd_scene load_steps=30 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="0_main"]
 [ext_resource type="Script" path="res://scripts/terrain/dig_terrain.gd" id="1_terrain"]
@@ -23,6 +23,7 @@
 [ext_resource type="Script" path="res://scripts/career/career.gd" id="20_career"]
 [ext_resource type="Script" path="res://scripts/ui/lesson_panel.gd" id="21_lesson"]
 [ext_resource type="Script" path="res://scripts/ui/level_menu.gd" id="22_menu"]
+[ext_resource type="Script" path="res://scripts/world/site_water.gd" id="23_water"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.82, 1)
@@ -62,6 +63,10 @@ fine_cells = false
 
 [node name="Scenery" type="Node3D" parent="."]
 script = ExtResource("18_scenery")
+terrain_path = NodePath("../Terrain")
+
+[node name="Water" type="Node3D" parent="."]
+script = ExtResource("23_water")
 terrain_path = NodePath("../Terrain")
 
 [node name="SoilParticles" type="MultiMeshInstance3D" parent="."]

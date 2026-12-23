@@ -3,6 +3,7 @@ extends Node3D
 ## setting the site up for a level ([Career]).
 
 @onready var terrain: DigTerrain = $Terrain
+@onready var water: SiteWater = $Water
 @onready var rig: OrbitCamera = $CameraRig
 @onready var tool: DigTool = $DigTool
 @onready var hud = $HUD
@@ -76,6 +77,7 @@ func free_dig() -> void:
 ## Puts the ground, the machines and the truck back as they started.
 func reset_site() -> void:
 	terrain.restore_ground()
+	water.clear()
 	tool.empty_bucket()
 	for k in machines.size():
 		machines[k].empty_buckets()
@@ -108,6 +110,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full
 				else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	elif event.is_action_pressed("pump"):
+		hud.show_notice(water.toggle_pump(tool.cursor_pos if rig.mode == OrbitCamera.Mode.FREE
+				else active.global_position))
 	elif event.is_action_pressed("toggle_help"):
 		hud.show_help = not hud.show_help
 

@@ -17,6 +17,8 @@ extends Node3D
 ## How much one pass over loose fill compacts it (0..1). Rubber tyres
 ## knead better than tracks; a vibrating roller is best (GUESSES).
 @export var compaction_per_pass := 0.15
+## Deepest water it can be driven into, m above its tracks or tyres (GUESS).
+@export var max_wade := 0.6
 
 @export_group("Stability")
 ## Operating mass in kg, shared out between the machine's parts by
@@ -126,6 +128,9 @@ var _body_solids: Array[SolidBox] = []
 var solid_reach := 6.0
 ## True if the last move was stopped by something solid.
 var bumped := false
+## Water over the tracks or tyres, m, and whether that stopped the last move.
+var wading := 0.0
+var too_deep := false
 var _fixed_near: Array[SolidBox] = []
 var _fixed_at := Vector3(INF, INF, INF)
 
@@ -338,6 +343,7 @@ func _make_ruts(moved: float) -> void:
 ## which works with the tracks partly off the ground.
 func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false) -> bool:
 	bumped = false
+	too_deep = false
 	var most_tip := 0.0
 	if propped:
 		most_tip = MAX_PROP if dragged else deg_to_rad(6.0)
@@ -347,6 +353,12 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false)
 	var old_pos := global_position
 	var old_yaw := _yaw
 	var old_pose := [global_transform, _ground_y, _pitch, _roll]
+	wading = _water_over(global_position)
+	if wading > 0.0 and not dragged:
+		# Wading is slow going.
+		var slow := 1.0 - 0.55 * clampf(wading / max_wade, 0.0, 1.0)
+		new_pos = old_pos.lerp(new_pos, slow)
+		new_yaw = lerp_angle(old_yaw, new_yaw, slow)
 	var e := _terrain.get_half_extent() - _foot_half_length - 0.5
 	new_pos.x = clampf(new_pos.x, -e, e)
 	new_pos.z = clampf(new_pos.z, -e, e)
@@ -360,6 +372,15 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false)
 		_yaw = old_yaw
 		_follow_ground(1.0)
 		return false
+	if not dragged and _terrain.water:
+		# It won't go in over its engine, but can always get to shallower water.
+		var over := _water_over(global_position)
+		if over > max_wade and over > wading + 0.002:
+			_restore_pose(old_pose, old_yaw)
+			_follow_ground(blend)
+			too_deep = true
+			return false
+		wading = over
 	var hit := _bump_depth()
 	if hit > SolidBox.TOUCH:
 		var new_pose := [global_transform, _ground_y, _pitch, _roll]
@@ -371,8 +392,21 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false)
 			bumped = true
 			return false
 		_restore_pose(new_pose, new_yaw)
+	if wading > 0.0:
+		_terrain.water.stir(global_position, (global_position - old_pos) * Engine.physics_ticks_per_second,
+				_foot_half_length)
 	_make_ruts(old_pos.distance_to(global_position) + absf(new_yaw - old_yaw) * _foot_half_length)
 	return true
+
+
+## Depth of the water over the machine's tracks or tyres if it stood at
+## [param pos], m: the deepest of its middle and both ends.
+func _water_over(pos: Vector3) -> float:
+	if _terrain.water == null or _terrain.water.is_dry():
+		return 0.0
+	var fwd := global_basis.z * _foot_half_length
+	return maxf(_terrain.water.submerged(pos),
+			maxf(_terrain.water.submerged(pos + fwd), _terrain.water.submerged(pos - fwd)))
 
 
 func _restore_pose(pose: Array, yaw: float) -> void:
@@ -499,6 +533,8 @@ func stability_text() -> String:
 		return "TIPPED OVER: Backspace to right it"
 	if tip_angle > 0.002 and not propped:
 		return "TIPPING! %.0f°" % rad_to_deg(tip_angle)
+	if too_deep:
+		return "Too deep to drive into (%d cm is the most)" % roundi(max_wade * 100.0)
 	if stability < 0.25:
 		return "Stability low (%d%%)" % roundi(stability * 100.0)
 	return ""
@@ -518,6 +554,7 @@ func _begin_frame(tool: BucketSoil = null, node: Node3D = null) -> void:
 	_through = Vector3.ZERO
 	_press = Vector3.ZERO
 	_resting = false
+	too_deep = false
 	if _tool:
 		_tool.resistance = 1.0
 		_tool.find_rest(node, _terrain)
