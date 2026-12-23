@@ -206,6 +206,8 @@ static func cab(parent: Node3D, side_line: PackedVector2Array, x: float, width: 
 	var bb := side_line[3]
 	var h := post * 0.5
 	var glass_t := post * 0.25
+	# The side panes end inside the posts and rails.
+	var pane := Geometry2D.offset_polygon(side_line, -h * 0.5)[0]
 	for s in [-1.0, 1.0]:
 		var px: float = x + s * (width * 0.5 - h)
 		for pair in [[fb + Vector2(h, 0.0), ft + Vector2(h, 0.0)], [bb - Vector2(h, 0.0), bt - Vector2(h, 0.0)]]:
@@ -214,10 +216,10 @@ static func cab(parent: Node3D, side_line: PackedVector2Array, x: float, width: 
 			bar(parent, Vector3(px, pair[0].y, pair[0].x), Vector3(px, pair[1].y, pair[1].x), post, post, mats.dark)
 		# Door post, with the door's handle in front of it.
 		var mid := lerpf(minf(fb.x, ft.x), bb.x, 0.64)
-		bar(parent, Vector3(px, fb.y, mid), Vector3(px, ft.y, mid), post * 0.8, post * 0.8, mats.dark)
+		bar(parent, Vector3(px, fb.y, mid), Vector3(px, ft.y, mid), post * 0.92, post * 0.8, mats.dark)
 		block(parent, Vector3(post * 0.5, post * 0.5, post * 2.5),
 				Vector3(px + s * h, sills.y + post, mid - post * 2.5), mats.dark)
-		_pane(parent, side_line, sills.y, px, post * 0.7, glass_t, mats)
+		_pane(parent, pane, sills.y, px, post * 0.7, glass_t, mats)
 	for end in 2:
 		var lo := fb if end == 0 else bb
 		var hi := ft if end == 0 else bt
@@ -251,11 +253,12 @@ static func _pane(parent: Node3D, outline: PackedVector2Array, sill: float, x: f
 		plate(parent, p, panel_t, x, mats.paint)
 
 
-## A pin with a head on each end.
+## A pin with a head on each end. The pin stops inside its heads: ends that
+## lined up would flicker.
 static func pin(parent: Node3D, pos: Vector3, radius: float, length: float, mats: Dictionary) -> void:
-	cyl(parent, radius, length, pos, mats.steel)
+	cyl(parent, radius, length * 0.94, pos, mats.steel)
 	for s in [-1.0, 1.0]:
-		cyl(parent, radius * 1.45, length * 0.06, pos + Vector3(s * length * 0.47, 0.0, 0.0), mats.dark)
+		cyl(parent, radius * 1.45, length * 0.06, pos + Vector3(s * length * 0.47, 0.0, 0.0), mats.steel)
 
 
 ## A pair of lugs holding a pin at [param at], standing on something
@@ -299,7 +302,7 @@ static func digging_bucket(parent: Node3D, profile: PackedVector2Array, length: 
 	# Wear strips across the heel.
 	for t in [4, 6]:
 		var c := (outer[t] + outer[t - 1]) * 0.5
-		var strip := block(parent, Vector3(width * 1.0, 0.03 * L, 0.1 * L), Vector3(0.0, c.y, c.x), mats.worn)
+		var strip := block(parent, Vector3(width * 1.02, 0.03 * L, 0.1 * L), Vector3(0.0, c.y, c.x), mats.worn)
 		strip.rotation.x = -(outer[t] - outer[t - 1]).angle() + PI
 	# Cutting edge and teeth.
 	plate(parent, PackedVector2Array([Vector2(-1.03, -0.01) * L, Vector2(-0.88, 0.08) * L, Vector2(-0.86, 0.13) * L, Vector2(-1.0, 0.035) * L]),

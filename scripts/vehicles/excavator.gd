@@ -635,7 +635,7 @@ func _build_blade() -> void:
 		back.append(p + Vector2(0.022, 0.0))
 	Rig.add(_blade, Rig.band_mesh(back, face, blade_width), Vector3.ZERO, _mats.paint)
 	Rig.plate(_blade, PackedVector2Array([Vector2(-0.062, 0.0), Vector2(-0.045, 0.0), Vector2(-0.012, 0.07), Vector2(-0.03, 0.075)]),
-			blade_width, 0.0, _mats.steel)
+			blade_width + 0.01, 0.0, _mats.steel)
 	Rig.block(_blade, Vector3(blade_width * 0.96, 0.05, 0.05), Vector3(0.0, 0.29, 0.005), _mats.paint)
 	Rig.block(_blade, Vector3(blade_width * 0.96, 0.05, 0.06), Vector3(0.0, 0.1, 0.03), _mats.paint)
 	for s in [-1.0, 1.0]:
@@ -743,18 +743,18 @@ func _build_large_house(u: float) -> Vector3:
 	Rig.cyl(_house, 0.08, 0.08, Vector3(1.1, base_h + 0.74, -0.8), _mats.dark, false)
 	Rig.block(_house, Vector3(0.86, 0.03, 0.4), Vector3(0.96, base_h + 0.34, -1.42), _mats.dark)
 	# Engine bay with louvred doors.
-	Rig.block(_house, Vector3(house_width - 0.06, 0.92, 1.5), Vector3(0.0, base_h + 0.4, 0.95), _mats.paint, 0.07)
+	Rig.block(_house, Vector3(house_width - 0.08, 0.92, 1.5), Vector3(0.0, base_h + 0.4, 0.95), _mats.paint, 0.07)
 	Rig.block(_house, Vector3(1.5, 0.12, 1.0), Vector3(0.1, base_h + 0.9, 0.9), _mats.paint, 0.04)
 	for s in [-1.0, 1.0]:
 		for k in 7:
-			Rig.block(_house, Vector3(0.02, 0.035, 0.6), Vector3(s * (hw - 0.028), base_h + 0.2 + k * 0.07, 0.75), _mats.dark, 0.0)
+			Rig.block(_house, Vector3(0.02, 0.035, 0.6), Vector3(s * (hw - 0.034), base_h + 0.2 + k * 0.07, 0.75), _mats.dark, 0.0)
 	Rig.cyl(_house, 0.07, 0.5, Vector3(0.75, base_h + 1.1, 0.75), _mats.worn, false)
 	# Counterweight.
-	var cw := PackedVector2Array([Vector2(-hw, 1.5), Vector2(hw, 1.5), Vector2(hw, 1.8)])
+	var cw := PackedVector2Array([Vector2(-hw - 0.012, 1.5), Vector2(hw + 0.012, 1.5), Vector2(hw + 0.012, 1.8)])
 	for k in 9:
 		var a := PI * (k + 0.5) / 9.0
 		cw.append(Vector2(cos(a) * hw * 0.99, 1.85 + pow(sin(a), 0.6) * (tail - 1.85)))
-	cw.append(Vector2(-hw, 1.8))
+	cw.append(Vector2(-hw - 0.012, 1.8))
 	Rig.slab(_house, cw, 0.1, 1.36, _mats.dark, 0.05)
 	for s in [-1.0, 1.0]:
 		Rig.lamp(_house, Vector3(s * 1.0, 1.05, tail - 0.1), 0.14, _mats, true)
@@ -791,7 +791,7 @@ func _build_large_house(u: float) -> Vector3:
 		Rig.plate(_house, plate, 0.05, pivot.x + s * 0.235, _mats.paint, 0.01)
 	var foot := pivot + BOOM_RAM_FOOT * u
 	Rig.plate(_house, PackedVector2Array([Vector2(-1.5, 0.08), Vector2(-1.5, 0.5), Vector2(-1.85, 0.48), Vector2(foot.z - 0.1, foot.y + 0.08),
-			Vector2(foot.z - 0.1, foot.y - 0.1), Vector2(-1.9, 0.08)]), 0.52, pivot.x, _mats.dark, 0.02)
+			Vector2(foot.z - 0.1, foot.y - 0.1), Vector2(-1.9, 0.08)]), 0.49, pivot.x, _mats.dark, 0.02)
 	Rig.pin(_house, pivot, 0.085, 0.62, _mats)
 	Rig.pin(_house, foot, 0.06, 1.0, _mats)
 	return pivot
@@ -803,8 +803,8 @@ func _operator_station(pos: Vector3, seat_h: float, scale_k: float) -> void:
 	var k := minf(scale_k, 1.05)
 	Rig.seat(_house, pos, seat_h, _mats, k * 0.92)
 	for s in [-1.0, 1.0]:
-		Rig.block(_house, Vector3(0.09, seat_h + 0.12 * k, 0.36 * k), pos + Vector3(s * 0.31 * k, (seat_h + 0.12 * k) * 0.5, -0.12 * k), _mats.dark)
-		Rig.stick(_house, pos + Vector3(s * 0.31 * k, seat_h + 0.12 * k, -0.24 * k), 0.15 * k, _mats)
+		Rig.block(_house, Vector3(0.08 * k, seat_h + 0.12 * k, 0.36 * k), pos + Vector3(s * 0.29 * k, (seat_h + 0.12 * k) * 0.5, -0.12 * k), _mats.dark)
+		Rig.stick(_house, pos + Vector3(s * 0.29 * k, seat_h + 0.12 * k, -0.24 * k), 0.15 * k, _mats)
 		Rig.stick(_house, pos + Vector3(s * 0.07 * k, 0.0, -0.44 * k), 0.42 * k, _mats)
 
 

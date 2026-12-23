@@ -445,7 +445,7 @@ func _build_body() -> void:
 	# Cab: a narrow tub between the rear wheels, widening above them.
 	var tub := 1.22
 	var sill := 1.52
-	Rig.block(self, Vector3(tub, 0.28, 1.72), Vector3(0.0, 1.08, 0.75), _mats.dark, 0.02)
+	Rig.block(self, Vector3(tub - 0.02, 0.28, 1.72), Vector3(0.0, 1.08, 0.75), _mats.dark, 0.02)
 	for s in [-1.0, 1.0]:
 		Rig.block(self, Vector3(0.05, 0.36, 1.7), Vector3(s * (tub * 0.5 - 0.025), 1.36, 0.75), _mats.paint)
 		Rig.block(self, Vector3(0.05, 0.34, 0.05), Vector3(s * (tub * 0.5 + 0.06), 0.8, 0.05), _mats.dark)
@@ -497,7 +497,7 @@ func _build_loader() -> void:
 	_loader_bucket.position = Vector3(0.0, 0.0, -L)
 	_loader_arm.add_child(_loader_bucket)
 	_build_loader_bucket()
-	Rig.block(self, Vector3(1.44, 0.2, 0.34), Vector3(0.0, 0.8, at.z), _mats.dark)
+	Rig.block(self, Vector3(1.41, 0.2, 0.34), Vector3(0.0, 0.8, at.z), _mats.dark)
 	var line := PackedVector2Array([Vector2.ZERO, Vector2(-0.6, 0.23)])
 	line.append_array(Rig.bend(Vector2(-1.05, 0.37), Vector2(-1.65, 0.46), Vector2(-L + 0.4, 0.13), 8))
 	line.append(Vector2(-L, 0.0))
@@ -516,7 +516,7 @@ func _build_loader() -> void:
 		tower.append_array(PackedVector2Array([Vector2(at.z - 0.14, 1.2), Vector2(at.z - 0.18, 0.72)]))
 		Rig.plate(self, tower, 0.03, s * 0.698, _mats.paint, 0.005)
 		Rig.pin(self, Vector3(s * 0.77, at.y, at.z), 0.045, 0.2, _mats)
-		Rig.cyl(self, 0.035, 0.18, Vector3(s * foot.x, foot.y, foot.z), _mats.steel)
+		Rig.cyl(self, 0.035, 0.2, Vector3(s * foot.x, foot.y, foot.z), _mats.steel)
 		Rig.cyl(_loader_arm, 0.035, 0.24, Vector3(s * 0.68, lug.y, lug.z), _mats.steel)
 		Rig.plate(_loader_arm, PackedVector2Array([Vector2(-1.0, 0.33), Vector2(-1.09, 0.13), Vector2(-1.15, 0.09), Vector2(-1.21, 0.13), Vector2(-1.32, 0.35)]),
 				0.05, s * 0.74, _mats.paint)
@@ -671,7 +671,7 @@ func _build_loader_bucket() -> void:
 	side.append(Vector2(-0.2, 0.25))
 	for s in [-1.0, 1.0]:
 		Rig.plate(parent, side, 0.03, s * (w * 0.5 - 0.015), _mats.dark)
-		Rig.plate(parent, PackedVector2Array([Vector2(-d - 0.02, -0.39), Vector2(-d + 0.03, -0.3), Vector2(-0.3, 0.2), Vector2(-0.26, 0.17),
+		Rig.plate(parent, PackedVector2Array([Vector2(-d - 0.02, -0.39), Vector2(-d + 0.025, -0.295), Vector2(-0.305, 0.205), Vector2(-0.26, 0.17),
 				Vector2(-d + 0.12, -0.36)]), 0.045, s * (w * 0.5), _mats.worn)
 		for e: float in [-1.0, 1.0]:
 			# Ears either side of each arm.
@@ -684,4 +684,4 @@ func _build_loader_bucket() -> void:
 	# Stiffener along the top of the back, and the bolted-on cutting edge.
 	Rig.block(parent, Vector3(w, 0.07, 0.05), Vector3(0.0, 0.235, -0.09), _mats.dark)
 	Rig.plate(parent, PackedVector2Array([Vector2(-d - 0.05, -0.395), Vector2(-d + 0.13, -0.41), Vector2(-d + 0.13, -0.375), Vector2(-d + 0.02, -0.375)]),
-			w, 0.0, _mats.steel)
+			w + 0.01, 0.0, _mats.steel)
