@@ -58,7 +58,10 @@ var engine_load := 0.0
 var hydraulic_flow := 0.0
 var relief_valve := 0.0
 var _cab_eye: Node3D
-var _cylinders: Array = []
+var _rams: Array[HydraulicRam] = []
+var _linkages: Array[BucketLinkage] = []
+## Shared materials, by name (see [method Rig.materials]).
+var _mats := {}
 var _start_pose := {}
 ## Driven with a throttle and steering rather than a pair of tracks.
 var wheeled := false
@@ -122,6 +125,8 @@ var _have_momentum := false
 var solids: Array[SolidBox] = []
 ## Those that aren't on the arm.
 var _body_solids: Array[SolidBox] = []
+## The far parts of the arms (sticks, buckets), which can reach the body.
+var _tool_solids: Array[SolidBox] = []
 ## Nothing of the machine is ever further from its origin than this (m).
 var solid_reach := 6.0
 ## True if the last move was stopped by something solid.
@@ -389,9 +394,13 @@ func _restore_pose(pose: Array, yaw: float) -> void:
 # --------------------------------------------------------------------------
 
 ## Adds a box to the machine's solid shape, on its [param arm] or its body.
-func _solid(parent: Node3D, size: Vector3, pos: Vector3, arm := false, basis := Basis.IDENTITY) -> void:
+## A [param tool] is a part of the arm that can reach round to the body.
+func _solid(parent: Node3D, size: Vector3, pos: Vector3, arm := false, basis := Basis.IDENTITY,
+		tool := false) -> void:
 	var box := SolidBox.new(parent, size, pos, basis)
 	solids.append(box)
+	if tool:
+		_tool_solids.append(box)
 	if not arm:
 		_body_solids.append(box)
 
@@ -419,9 +428,19 @@ func _bump_depth() -> float:
 	return SolidBox.depth(_body_solids if level else solids, others)
 
 
+## How deep the machine's stick or bucket is in its own body (m).
+func _own_depth() -> float:
+	return SolidBox.depth(_tool_solids, _body_solids)
+
+
 ## Turns the arm's nodes to the joint angles. Subclasses override this.
 func _pose_arm() -> void:
 	pass
+
+
+## How deep the arm is in anything, the machine itself included (m).
+func _arm_depth() -> float:
+	return maxf(_bump_depth(), _own_depth())
 
 
 ## Poses the arm at its new joint angles, holding back any joint that would
@@ -434,13 +453,13 @@ func _settle_joints(names: Array[StringName], was: Array[float], joints: Array[A
 	if now == was:
 		return
 	_pose_arm()
-	var hit := _bump_depth()
+	var hit := _arm_depth()
 	if hit <= SolidBox.TOUCH:
 		return
 	for k in names.size():
 		set(names[k], was[k])
 	_pose_arm()
-	var before := _bump_depth()
+	var before := _arm_depth()
 	if not SolidBox.stops(before, hit):
 		for k in names.size():
 			set(names[k], now[k])
@@ -451,7 +470,7 @@ func _settle_joints(names: Array[StringName], was: Array[float], joints: Array[A
 			continue
 		set(names[k], now[k])
 		_pose_arm()
-		if SolidBox.stops(before, _bump_depth()):
+		if SolidBox.stops(before, _arm_depth()):
 			set(names[k], was[k])
 			_pose_arm()
 			joints[k].stop()
@@ -928,92 +947,82 @@ func _follow_ground(blend: float) -> void:
 	_ground_xform = global_transform
 
 
-func _mat(c: Color, metallic := 0.2, rough := 0.55) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.metallic = metallic
-	m.roughness = rough
-	return m
+## Adds a ram from [param a_pin] on [param a] to [param b_pin] on
+## [param b]. It appears once [method _fit_rams] has cut it to length.
+func _add_ram(a: Node3D, a_pin: Vector3, b: Node3D, b_pin: Vector3, radius: float) -> void:
+	_rams.append(HydraulicRam.new(a, a_pin, b, b_pin, radius))
 
 
-func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, name_hint := "") -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
-	mi.position = pos
-	mi.material_override = mat
-	if name_hint != "":
-		mi.name = name_hint
-	parent.add_child(mi)
-	return mi
+## Moves the joints through their range to find how short and how long each ram
+## gets, and makes the rams to suit. [param groups] lists joints that move the
+## same rams together, each joint as [property, lowest, highest].
+func _fit_rams(groups: Array) -> void:
+	const STEPS := 16
+	for group: Array in groups:
+		var was: Array[float] = []
+		for j in group:
+			was.append(get(j[0]))
+		var count := int(pow(STEPS + 1, group.size()))
+		for n in count:
+			var rest := n
+			for j in group:
+				set(j[0], lerpf(j[1], j[2], float(rest % (STEPS + 1)) / STEPS))
+				rest /= STEPS + 1
+			_pose_arm()
+			for l in _linkages:
+				l.follow()
+			for r in _rams:
+				r.measure()
+		for k in group.size():
+			set(group[k][0], was[k])
+	_pose_arm()
+	for r in _rams:
+		r.build(_mats)
+	_update_rams()
 
 
-func _cyl(parent: Node3D, radius: float, length: float, pos: Vector3, mat: Material, axis_x := true) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = radius
-	cm.bottom_radius = radius
-	cm.height = length
-	cm.radial_segments = 16
-	mi.mesh = cm
-	mi.position = pos
-	if axis_x:
-		mi.rotation.z = PI * 0.5
-	mi.material_override = mat
-	parent.add_child(mi)
-	return mi
+## Brings the bucket links and the rams into line with the joints.
+func _update_rams() -> void:
+	for l in _linkages:
+		l.follow()
+	for r in _rams:
+		r.follow()
 
 
-func _add_ram(a: Node3D, a_off: Vector3, b: Node3D, b_off: Vector3, barrel_mat: Material, rod_mat: Material,
-		u: float = 1.0) -> void:
-	var barrel := MeshInstance3D.new()
-	var bm := CylinderMesh.new()
-	bm.top_radius = 0.045 * u
-	bm.bottom_radius = 0.045 * u
-	bm.height = 1.0
-	bm.radial_segments = 12
-	barrel.mesh = bm
-	barrel.material_override = barrel_mat
-	barrel.top_level = true
-	add_child(barrel)
-	var rod := MeshInstance3D.new()
-	var rm := CylinderMesh.new()
-	rm.top_radius = 0.025 * u
-	rm.bottom_radius = 0.025 * u
-	rm.height = 1.0
-	rm.radial_segments = 10
-	rod.mesh = rm
-	rod.material_override = rod_mat
-	rod.top_level = true
-	add_child(rod)
-	_cylinders.append([barrel, rod, a, a_off, b, b_off])
-
-
-func _update_cylinders() -> void:
-	for c in _cylinders:
-		var pa: Vector3 = (c[2] as Node3D).global_transform * (c[3] as Vector3)
-		var pb: Vector3 = (c[4] as Node3D).global_transform * (c[5] as Vector3)
-		var v := pb - pa
-		var length := v.length()
-		if length < 1e-3:
-			continue
-		var y := v / length
-		var x := y.cross(Vector3.UP)
-		if x.length() < 1e-3:
-			x = y.cross(Vector3.RIGHT)
-		x = x.normalized()
-		var z := x.cross(y)
-		var barrel_len := length * 0.6
-		var rod_len := length * 0.55
-		(c[0] as Node3D).global_transform = Transform3D(Basis(x, y * barrel_len, z), pa + y * barrel_len * 0.5)
-		(c[1] as Node3D).global_transform = Transform3D(Basis(x, y * rod_len, z), pb - y * rod_len * 0.5)
+## Builds the stick (dipper) of a digging arm on the node [param stick], from
+## its fork round the end of the boom to the links that turn [param bucket],
+## with the bucket's ram on top. [param k] scales the details. Returns where the
+## stick's own ram pins to the horn behind the fork.
+func _dress_stick(stick: Node3D, bucket: Node3D, length: float, bucket_size: float, width: float, boom_w: float,
+		k: float) -> Vector3:
+	var paint_m: Material = _mats.paint
+	Rig.spar(stick, PackedVector2Array([Vector2(-0.16 * k, 0.012 * k), Vector2(-0.4 * length, 0.012 * k), Vector2(-length, 0.0)]),
+			PackedFloat32Array([0.082 * k, 0.076 * k, 0.045 * k]), width, 0.0, paint_m)
+	var horn := Vector2(0.235, 0.042) * k
+	for s in [-1.0, 1.0]:
+		var fork := Rig.arc(horn, 0.042 * k, deg_to_rad(-60.0), deg_to_rad(110.0), 6)
+		fork.append_array(PackedVector2Array([Vector2(0.0, 0.1 * k), Vector2(-0.3 * k, 0.085 * k), Vector2(-0.3 * k, -0.055 * k),
+				Vector2(-0.1 * k, -0.075 * k)]))
+		fork.append_array(Rig.arc(Vector2.ZERO, 0.075 * k, deg_to_rad(-100.0), deg_to_rad(-45.0), 4))
+		Rig.plate(stick, fork, 0.024 * k, s * (boom_w * 0.5 + 0.018 * k), paint_m, 0.005 * k)
+	# Packing where the fork is wider than the stick.
+	Rig.block(stick, Vector3(boom_w + 0.03 * k, 0.12 * k, 0.12 * k), Vector3(0.0, 0.012 * k, -0.23 * k), paint_m)
+	Rig.pin(stick, Vector3.ZERO, 0.032 * k, boom_w + 0.1 * k, _mats)
+	Rig.pin(stick, Vector3(0.0, horn.y, horn.x), 0.02 * k, boom_w + 0.08 * k, _mats)
+	# The bucket's ram, from the top of the stick to the rocker.
+	var at := Vector3(0.0, 0.3 * bucket_size, -length + 2.15 * bucket_size)
+	Rig.lugs(stick, at, at.y - 0.07 * k, 0.075 * k, 0.017 * k, paint_m, _mats)
+	var links := BucketLinkage.fitted(stick, bucket, bucket_size)
+	links.build(width + 0.05 * k, 0.017 * k, 0.028 * k, _mats)
+	_linkages.append(links)
+	_add_ram(stick, at, links.rocker, links.tip, 0.032 * k)
+	return Vector3(0.0, horn.y, horn.x)
 
 
 ## Merges the static primitive parts of a rig into one mesh per parent node
 ## and material, so a machine costs a handful of draw calls instead of
 ## hundreds (each part is drawn again for every shadow cascade). Only leaf
-## MeshInstance3Ds are merged; top-level parts (rams), parts with children
+## MeshInstance3Ds are merged; top-level parts, parts with children
 ## and parts tagged with [code]set_meta("keep", true)[/code] (soil loads that
 ## scale or recolour at runtime) stay as they are.
 static func merge_static_meshes(root: Node) -> int:

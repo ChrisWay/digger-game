@@ -46,6 +46,7 @@ var rear_mode := false:
 		rear_mode = v
 		if _cab_eye:
 			_cab_eye.rotation.y = PI if v else 0.0
+			_seat.rotation.y = _cab_eye.rotation.y
 var speed := 0.0
 var steer := 0.0
 
@@ -69,6 +70,7 @@ var _j_boom := ArmJoint.new()
 var _j_stick := ArmJoint.new()
 var _j_bucket := ArmJoint.new()
 
+var _seat: Node3D
 var _loader_arm: Node3D
 var _loader_bucket: Node3D
 var _loader_load: MeshInstance3D
@@ -87,6 +89,14 @@ const LIFT_MIN := -30.0
 const LIFT_MAX := 45.0
 const TILT_MIN := -55.0
 const TILT_MAX := 45.0
+## Where the tilt links pin to the loader bucket, from its own pin (forward, up).
+const LOADER_EAR := Vector2(-0.010, 0.235)
+const BOOM_MIN := -20.0
+const BOOM_MAX := 75.0
+const STICK_MIN := -165.0
+const STICK_MAX := -40.0
+const BUCKET_MIN := -170.0
+const BUCKET_MAX := 30.0
 
 
 func _ready() -> void:
@@ -119,6 +129,8 @@ func _ready() -> void:
 	hoe_soil.set_shell(_hoe_profile(), hoe_soil.edge_local)
 	_build_rig()
 	Machine.merge_static_meshes(self)
+	_fit_rams([[["lift", LIFT_MIN, LIFT_MAX], ["tilt", TILT_MIN, TILT_MAX]], [["boom", BOOM_MIN, BOOM_MAX]],
+			[["stick", STICK_MIN, STICK_MAX]], [["bucket", BUCKET_MIN, BUCKET_MAX]]])
 	_apply_joints()
 	_follow_ground(1.0)
 	_initialised = true
@@ -253,11 +265,11 @@ func _physics_process(delta: float) -> void:
 		var was: Array[float] = [slew, boom, stick, bucket]
 		slew = _move_joint(_j_slew, slew, a, slew_speed_deg, -85.0, 85.0,
 				_kingpost.global_position, _kingpost.global_basis.y, delta, _slew_inertia())
-		boom = _move_joint(_j_boom, boom, b, boom_speed_deg, -20.0, 75.0,
+		boom = _move_joint(_j_boom, boom, b, boom_speed_deg, BOOM_MIN, BOOM_MAX,
 				_hoe_boom.global_position, _hoe_boom.global_basis.x, delta)
-		stick = _move_joint(_j_stick, stick, c, stick_speed_deg, -165.0, -40.0,
+		stick = _move_joint(_j_stick, stick, c, stick_speed_deg, STICK_MIN, STICK_MAX,
 				_hoe_stick.global_position, _hoe_stick.global_basis.x, delta)
-		bucket = _move_joint(_j_bucket, bucket, d, bucket_speed_deg, -170.0, 30.0,
+		bucket = _move_joint(_j_bucket, bucket, d, bucket_speed_deg, BUCKET_MIN, BUCKET_MAX,
 				_hoe_bucket.global_position, _hoe_bucket.global_basis.x, delta)
 		_settle_joints([&"slew", &"boom", &"stick", &"bucket"], was, [_j_slew, _j_boom, _j_stick, _j_bucket])
 		_set_hydraulics([a, b, c, d], 0, 0.0, hoe_soil.resistance)
@@ -294,7 +306,7 @@ func _physics_process(delta: float) -> void:
 	loader_soil.update(_loader_bucket, _terrain, _particles, delta)
 	hoe_soil.update(_hoe_bucket, _terrain, _particles, delta)
 	_end_frame(delta)
-	_update_cylinders()
+	_update_rams()
 
 
 func _stop_joints() -> void:
@@ -381,16 +393,17 @@ func _show_load(mesh: MeshInstance3D, soil: BucketSoil) -> void:
 # --------------------------------------------------------------------------
 
 func _build_rig() -> void:
-	var yellow := _mat(paint)
-	var dark := _mat(trim, 0.3, 0.7)
-	var steel := _mat(Color(0.55, 0.56, 0.58), 0.8, 0.35)
-	var chrome := _mat(Color(0.85, 0.86, 0.88), 0.95, 0.15)
-	var rubber := _mat(Color(0.07, 0.07, 0.07), 0.0, 0.9)
-	var glass := _mat(Color(0.25, 0.4, 0.5, 0.35), 0.0, 0.05)
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var hb := wheelbase * 0.5
+	_mats = Rig.materials(paint, trim)
+	solid_reach = wheelbase + hoe_boom_length + hoe_stick_length + hoe_bucket_length + 1.0
+	_build_wheels()
+	_build_body()
+	_build_loader()
+	_build_backhoe()
 
-	# Wheels: small steering wheels at the front, big ones at the back.
+
+## Small steering wheels at the front, big ones at the back.
+func _build_wheels() -> void:
+	var hb := wheelbase * 0.5
 	for k in 4:
 		var front := k < 2
 		var side := -1.0 if k % 2 == 0 else 1.0
@@ -400,129 +413,209 @@ func _build_rig() -> void:
 		add_child(pivot)
 		if front:
 			_front_steer.append(pivot)
+			Rig.cyl(pivot, 0.07, 0.3, Vector3(-side * 0.2, 0.0, 0.0), _mats.dark, false)
 		var spin := Node3D.new()
 		pivot.add_child(spin)
-		_cyl(spin, radius, radius * 0.75, Vector3.ZERO, rubber)
-		_cyl(spin, radius * 0.6, radius * 0.77, Vector3.ZERO, yellow)
-		# Tread blocks so you can see the wheels turn.
-		for t in 10:
-			var a := TAU * t / 10.0
-			var blk := _box(spin, Vector3(radius * 0.78, 0.06, 0.12),
-					Vector3(0.0, cos(a) * radius, sin(a) * radius), rubber)
-			blk.rotation.x = -a
+		Rig.wheel(spin, radius, radius * 0.7, side, _mats, _mats.paint, 16 if front else 20)
 		_wheels.append(spin)
+	Rig.block(self, Vector3(axle_track - 0.35, 0.16, 0.18), Vector3(0.0, front_wheel_radius, -hb), _mats.dark)
+	Rig.cyl(self, 0.13, axle_track - 0.4, Vector3(0.0, rear_wheel_radius, hb), _mats.dark)
+	Rig.cyl(self, 0.22, 0.4, Vector3(0.0, rear_wheel_radius, hb), _mats.dark)
 
-	# Chassis and bodywork
-	_box(self, Vector3(0.9, 0.45, wheelbase + 1.6), Vector3(0.0, 0.75, 0.1), dark)
-	_box(self, Vector3(1.2, 0.85, 1.6), Vector3(0.0, 1.15, -hb - 0.1), yellow)        # engine hood
-	_box(self, Vector3(0.25, 0.25, 0.1), Vector3(0.0, 1.45, -hb - 0.92), dark)          # grille
-	_cyl(self, 0.06, 0.6, Vector3(0.35, 1.8, -hb + 0.2), dark, false)                   # exhaust
-	for side in [-1.0, 1.0]:
-		_box(self, Vector3(0.5, 0.06, 1.5), Vector3(side * (axle_track * 0.5), rear_wheel_radius * 2.0 + 0.03, hb), yellow)  # rear fenders
-	# Cab
-	var cab_z := hb - 0.35
-	var cab_y := 1.0
-	var cab_h := 1.55
-	_box(self, Vector3(1.75, 0.08, 1.7), Vector3(0.0, cab_y + cab_h, cab_z), yellow)    # roof
-	_box(self, Vector3(1.75, 0.35, 1.7), Vector3(0.0, cab_y + 0.17, cab_z), yellow)     # floor
-	for px in [-1.0, 1.0]:
-		for pz in [-1.0, 1.0]:
-			_box(self, Vector3(0.06, cab_h, 0.06),
-					Vector3(px * 0.84, cab_y + cab_h * 0.5, cab_z + pz * 0.82), dark)
-	for pz in [-1.0, 1.0]:
-		_box(self, Vector3(1.62, cab_h - 0.4, 0.02), Vector3(0.0, cab_y + cab_h * 0.55, cab_z + pz * 0.82), glass)
-	for px in [-1.0, 1.0]:
-		_box(self, Vector3(0.02, cab_h - 0.4, 1.58), Vector3(px * 0.84, cab_y + cab_h * 0.55, cab_z), glass)
-	_box(self, Vector3(0.45, 0.15, 0.45), Vector3(0.0, cab_y + 0.5, cab_z), dark)       # seat
+
+## Chassis, hood, cab and mudguards.
+func _build_body() -> void:
+	var hb := wheelbase * 0.5
+	Rig.block(self, Vector3(0.62, 0.36, 3.7), Vector3(0.0, 0.78, 0.0), _mats.dark, 0.03)
+	Rig.block(self, Vector3(0.7, 0.5, 0.22), Vector3(0.0, 0.8, -1.86), _mats.dark, 0.04)  # nose weight
+	var hood := PackedVector2Array([Vector2(-0.24, 0.96), Vector2(-0.24, 1.66), Vector2(-0.9, 1.62)])
+	hood.append_array(Rig.bend(Vector2(-1.7, 1.5), Vector2(-1.98, 1.45), Vector2(-1.99, 1.2), 5))
+	hood.append(Vector2(-1.97, 0.96))
+	Rig.plate(self, hood, 1.02, 0.0, _mats.paint, 0.06)
+	Rig.block(self, Vector3(0.74, 0.3, 0.04), Vector3(0.0, 1.17, -1.985), _mats.dark)
+	for k in 5:
+		Rig.block(self, Vector3(0.7, 0.018, 0.02), Vector3(0.0, 1.06 + k * 0.055, -2.005), _mats.steel, 0.0)
+	for s in [-1.0, 1.0]:
+		Rig.lamp(self, Vector3(s * 0.3, 1.38, -1.96), 0.15, _mats)
+		for k in 6:
+			Rig.block(self, Vector3(0.02, 0.03, 0.5), Vector3(s * 0.506, 1.12 + k * 0.06, -1.25), _mats.dark, 0.0)
+	Rig.cyl(self, 0.05, 0.6, Vector3(0.34, 1.85, -0.62), _mats.worn, false)
+	Rig.cyl(self, 0.075, 0.3, Vector3(0.34, 1.76, -0.62), _mats.dark, false)
+
+	# Cab: a narrow tub between the rear wheels, widening above them.
+	var tub := 1.22
+	var sill := 1.52
+	Rig.block(self, Vector3(tub, 0.28, 1.72), Vector3(0.0, 1.08, 0.75), _mats.dark, 0.02)
+	for s in [-1.0, 1.0]:
+		Rig.block(self, Vector3(0.05, 0.36, 1.7), Vector3(s * (tub * 0.5 - 0.025), 1.36, 0.75), _mats.paint)
+		Rig.block(self, Vector3(0.05, 0.34, 0.05), Vector3(s * (tub * 0.5 + 0.06), 0.8, 0.05), _mats.dark)
+		for y: float in [0.64, 0.95]:
+			Rig.block(self, Vector3(0.24, 0.03, 0.3), Vector3(s * (tub * 0.5 + 0.06), y, 0.05), _mats.dark)
+		# Mudguards.
+		var wheel := Vector2(hb, rear_wheel_radius)
+		Rig.add(self, Rig.band_mesh(Rig.arc(wheel, rear_wheel_radius + 0.11, deg_to_rad(20.0), deg_to_rad(172.0), 14),
+				Rig.arc(wheel, rear_wheel_radius + 0.08, deg_to_rad(20.0), deg_to_rad(172.0), 14), 0.56),
+				Vector3(s * 0.92, 0.0, 0.0), _mats.paint)
+		Rig.lamp(self, Vector3(s * 0.74, 2.44, 1.66), 0.12, _mats, true)
+	Rig.block(self, Vector3(tub, 0.36, 0.05), Vector3(0.0, 1.36, -0.09), _mats.paint)
+	Rig.block(self, Vector3(tub, 0.36, 0.05), Vector3(0.0, 1.36, 1.59), _mats.paint)
+	Rig.cab(self, PackedVector2Array([Vector2(-0.12, sill), Vector2(0.0, 2.55), Vector2(1.52, 2.55), Vector2(1.62, sill)]),
+			0.0, 1.62, 0.07, Vector3(sill, sill, sill), _mats)
+	_seat = Node3D.new()
+	_seat.name = "Seat"
+	_seat.position = Vector3(0.0, 1.22, hb - 0.35)
+	add_child(_seat)
+	Rig.seat(_seat, Vector3.ZERO, 0.32, _mats)
+	Rig.steering(self, Vector3(0.0, 1.22, 0.08), Vector3(0.0, 1.8, 0.24), 0.19, _mats)
+	Rig.block(self, Vector3(0.5, 0.5, 0.12), Vector3(0.0, 1.46, 0.02), _mats.dark)
+	for s in [-1.0, 1.0]:
+		Rig.stick(self, Vector3(s * 0.2, 1.5, 1.42), 0.22, _mats)
+	Rig.block(self, Vector3(0.6, 0.3, 0.14), Vector3(0.0, 1.37, 1.44), _mats.dark)
 	_cab_eye = Node3D.new()
 	_cab_eye.name = "CabEye"
-	_cab_eye.position = Vector3(0.0, cab_y + 1.2, cab_z)
+	_cab_eye.position = Vector3(0.0, 2.2, hb - 0.35)
 	add_child(_cab_eye)
-
-	# Solid shape: running gear, hood, cab.
-	solid_reach = wheelbase + hoe_boom_length + hoe_stick_length + hoe_bucket_length + 1.0
 	_solid(self, Vector3(axle_track + 0.4, 1.0, wheelbase + front_wheel_radius + rear_wheel_radius),
 			Vector3(0.0, 0.6, (rear_wheel_radius - front_wheel_radius) * 0.5))
-	_solid(self, Vector3(1.2, 0.85, 1.6), Vector3(0.0, 1.15, -hb - 0.1))
-	_solid(self, Vector3(1.75, cab_h + 0.1, 1.7), Vector3(0.0, cab_y + cab_h * 0.5, cab_z))
-	_solid(self, Vector3(2.1, 0.7, 0.5), Vector3(0.0, 0.95, hb + 0.8))  # stabilisers
+	_solid(self, Vector3(1.05, 0.85, 1.75), Vector3(0.0, 1.2, -1.1))
+	_solid(self, Vector3(1.75, 1.65, 1.7), Vector3(0.0, 1.78, hb - 0.35))
+	for s in [-1.0, 1.0]:  # stabilisers
+		_solid(self, Vector3(0.24, 1.35, 0.36), Vector3(s * 0.98, 1.1, hb + 0.85))
 
-	# --- Front loader ------------------------------------------------------
+
+## Front loader: a pair of cranked arms that clear the front wheels, each with
+## a lift ram below it and a tilt ram and bucket links above.
+func _build_loader() -> void:
+	var L := loader_arm_length
+	var at := Vector3(0.0, 1.55, wheelbase * 0.5 - 1.3)
 	_loader_arm = Node3D.new()
 	_loader_arm.name = "LoaderArm"
-	_loader_arm.position = Vector3(0.0, 1.55, cab_z - 0.95)
+	_loader_arm.position = at
 	add_child(_loader_arm)
-	for side in [-1.0, 1.0]:
-		var arm := _box(_loader_arm, Vector3(0.14, 0.24, loader_arm_length),
-				Vector3(side * 0.78, 0.0, -loader_arm_length * 0.5), yellow)
-		arm.rotation.x = deg_to_rad(-4.0)
-		_solid(_loader_arm, Vector3(0.14, 0.24, loader_arm_length), arm.position, true, arm.basis)
-	_box(_loader_arm, Vector3(1.7, 0.16, 0.16), Vector3(0.0, -0.05, -loader_arm_length * 0.72), yellow)  # cross tube
 	_loader_bucket = Node3D.new()
 	_loader_bucket.name = "LoaderBucket"
-	_loader_bucket.position = Vector3(0.0, 0.0, -loader_arm_length)
+	_loader_bucket.position = Vector3(0.0, 0.0, -L)
 	_loader_arm.add_child(_loader_bucket)
-	_build_loader_bucket(_loader_bucket, dark, steel)
+	_build_loader_bucket()
+	Rig.block(self, Vector3(1.44, 0.2, 0.34), Vector3(0.0, 0.8, at.z), _mats.dark)
+	var line := PackedVector2Array([Vector2.ZERO, Vector2(-0.6, 0.23)])
+	line.append_array(Rig.bend(Vector2(-1.05, 0.37), Vector2(-1.65, 0.46), Vector2(-L + 0.4, 0.13), 8))
+	line.append(Vector2(-L, 0.0))
+	var half := PackedFloat32Array()
+	for p in line:
+		half.append(lerpf(0.085, 0.13, sin(PI * minf(absf(p.x) / L * 1.1, 1.0))))
+	half[half.size() - 1] = 0.06
+	var arm_x := 0.78
+	var foot := Vector3(0.63, 0.85, at.z - 0.06)
+	var lug := Vector3(0.63, 0.15, -1.15)
+	for s in [-1.0, 1.0]:
+		Rig.spar(_loader_arm, line, half, 0.12, s * arm_x, _mats.paint)
+		# Tower the arm hangs on, just inside it.
+		var tower := PackedVector2Array([Vector2(at.z + 0.16, 0.72), Vector2(at.z + 0.12, 1.35)])
+		tower.append_array(Rig.arc(Vector2(at.z, at.y), 0.11, 0.0, PI, 6))
+		tower.append_array(PackedVector2Array([Vector2(at.z - 0.14, 1.2), Vector2(at.z - 0.18, 0.72)]))
+		Rig.plate(self, tower, 0.03, s * 0.698, _mats.paint, 0.005)
+		Rig.pin(self, Vector3(s * 0.77, at.y, at.z), 0.045, 0.2, _mats)
+		Rig.cyl(self, 0.035, 0.18, Vector3(s * foot.x, foot.y, foot.z), _mats.steel)
+		Rig.cyl(_loader_arm, 0.035, 0.24, Vector3(s * 0.68, lug.y, lug.z), _mats.steel)
+		Rig.plate(_loader_arm, PackedVector2Array([Vector2(-1.0, 0.33), Vector2(-1.09, 0.13), Vector2(-1.15, 0.09), Vector2(-1.21, 0.13), Vector2(-1.32, 0.35)]),
+				0.05, s * 0.74, _mats.paint)
+		_add_ram(self, Vector3(s * foot.x, foot.y, foot.z), _loader_arm, Vector3(s * lug.x, lug.y, lug.z), 0.05)
+		var base := Vector3(s * arm_x, 0.56, -L + 1.35)
+		Rig.lugs(_loader_arm, base, 0.12, 0.1, 0.025, _mats.paint, _mats)
+		var links := BucketLinkage.new(_loader_arm, _loader_bucket, Vector2(-0.312, 0.011), LOADER_EAR, 0.279, 0.343, s * arm_x)
+		links.build(0.17, 0.025, 0.04, _mats)
+		_linkages.append(links)
+		_add_ram(_loader_arm, base, links.rocker, links.tip, 0.045)
+		for part in [[Vector2(-1.3, 0.38), Vector2.ZERO], [Vector2(-L, 0.0), Vector2(-1.3, 0.38)]]:
+			var a := Vector3(s * arm_x, part[0].y, part[0].x)
+			var b := Vector3(s * arm_x, part[1].y, part[1].x)
+			_solid(_loader_arm, Vector3(0.14, 0.24, a.distance_to(b)), (a + b) * 0.5, true, Basis.looking_at(a - b, Vector3.UP))
+	Rig.cyl(_loader_arm, 0.065, arm_x * 2.0, Vector3(0.0, 0.17, -2.06), _mats.paint)
 	_solid(_loader_bucket, Vector3(loader_bucket_width, 0.63, loader_bucket_depth),
-			Vector3(0.0, -0.065, -loader_bucket_depth * 0.5), true)
+			Vector3(0.0, -0.065, -loader_bucket_depth * 0.5), true, Basis.IDENTITY, true)
 	# Soil lies on the floor and fills upward, inside the profile closed
 	# off by the mouth.
 	_loader_load = _make_load(_loader_bucket, _loader_profile(), Vector2(0.0, 1.0), loader_bucket_width * 0.5)
-	for side in [-1.0, 1.0]:
-		_add_ram(self, Vector3(side * 0.62, 0.95, cab_z - 1.0), _loader_arm,
-				Vector3(side * 0.62, -0.1, -loader_arm_length * 0.45), yellow, chrome, 1.6)
-		_add_ram(_loader_arm, Vector3(side * 0.45, 0.25, -loader_arm_length * 0.55), _loader_bucket,
-				Vector3(side * 0.45, 0.25, -0.05), yellow, chrome, 1.4)
 
-	# --- Backhoe -----------------------------------------------------------
-	var rear := hb + 0.95
-	_box(self, Vector3(1.9, 0.5, 0.35), Vector3(0.0, 0.95, rear - 0.2), dark)   # rear frame
-	for side in [-1.0, 1.0]:
+
+## Backhoe on the frame at the rear, with a stabiliser leg either side.
+func _build_backhoe() -> void:
+	var rear := wheelbase * 0.5 + 0.95
+	for y: float in [0.72, 1.18]:
+		Rig.block(self, Vector3(2.0, 0.13, 0.12), Vector3(0.0, y, rear - 0.12), _mats.dark)
+	Rig.block(self, Vector3(0.62, 0.5, 0.1), Vector3(0.0, 0.95, rear - 0.14), _mats.dark)
+	for s in [-1.0, 1.0]:
+		Rig.block(self, Vector3(0.2, 1.16, 0.18), Vector3(s * 0.98, 1.2, rear - 0.1), _mats.paint)
 		var leg := Node3D.new()
-		leg.position = Vector3(side * 0.95, 0.75, rear - 0.15)
+		leg.position = Vector3(s * 0.98, 0.75, rear - 0.1)
 		add_child(leg)
-		_box(leg, Vector3(0.16, 1.1, 0.2), Vector3(0.0, 0.25, 0.0), yellow)
-		_box(leg, Vector3(0.45, 0.06, 0.4), Vector3(0.0, -0.3, 0.0), steel)   # foot pad
+		Rig.block(leg, Vector3(0.14, 1.28, 0.12), Vector3(0.0, 0.36, 0.0), _mats.worn)
+		Rig.block(leg, Vector3(0.42, 0.05, 0.36), Vector3(0.0, -0.305, 0.0), _mats.worn)   # foot pad
+		Rig.block(leg, Vector3(0.2, 0.08, 0.17), Vector3(0.0, -0.25, 0.0), _mats.worn)
 		_stabilisers.append(leg)
+	# Kingpost the backhoe swings on.
+	for y: float in [0.78, 1.27]:
+		Rig.block(self, Vector3(0.32, 0.07, 0.36), Vector3(0.0, y, rear + 0.03), _mats.dark)
+	Rig.cyl(self, 0.045, 0.66, Vector3(0.0, 1.025, rear + 0.1), _mats.steel, false)
 	_kingpost = Node3D.new()
 	_kingpost.name = "Kingpost"
 	_kingpost.position = Vector3(0.0, 1.05, rear + 0.1)
-	_kingpost.rotation.y = 0.0
 	add_child(_kingpost)
 	var swing := Node3D.new()  # faces the rear
 	swing.rotation.y = PI
 	_kingpost.add_child(swing)
-	_box(swing, Vector3(0.4, 0.6, 0.3), Vector3(0.0, 0.0, 0.0), yellow)
+	Rig.cyl(swing, 0.1, 0.38, Vector3(0.0, -0.025, 0.0), _mats.paint, false)
+	Rig.block(swing, Vector3(0.24, 0.3, 0.1), Vector3(0.0, -0.03, -0.1), _mats.paint)
+	var pivot := Vector3(0.0, 0.15, -0.2)
+	var foot := Vector3(0.0, -0.21, -0.32)
+	for s in [-1.0, 1.0]:
+		var cheek := PackedVector2Array([Vector2(-0.06, -0.2), Vector2(-0.06, 0.13)])
+		cheek.append_array(Rig.arc(Vector2(pivot.z, pivot.y), 0.095, deg_to_rad(40.0), deg_to_rad(200.0), 6))
+		cheek.append_array(Rig.arc(Vector2(foot.z, foot.y), 0.07, deg_to_rad(180.0), deg_to_rad(290.0), 4))
+		Rig.plate(swing, cheek, 0.035, s * 0.11, _mats.paint, 0.006)
+	Rig.pin(swing, pivot, 0.04, 0.3, _mats)
+	Rig.pin(swing, foot, 0.028, 0.29, _mats)
+
 	_hoe_boom = Node3D.new()
-	_hoe_boom.position = Vector3(0.0, 0.15, -0.2)
+	_hoe_boom.position = pivot
 	swing.add_child(_hoe_boom)
-	# Curved boom: first segment rises, second comes down to the stick pivot.
-	var bend := Vector3(0.0, 0.5, -hoe_boom_length * 0.5)
-	var tip := Vector3(0.0, 0.0, -hoe_boom_length)
-	var s1 := _box(_hoe_boom, Vector3(0.18, 0.22, bend.length()), bend * 0.5, yellow)
-	s1.basis = Basis.looking_at(bend, Vector3.UP)
-	var s2 := _box(_hoe_boom, Vector3(0.16, 0.2, (tip - bend).length()), (bend + tip) * 0.5, yellow)
-	s2.basis = Basis.looking_at(tip - bend, Vector3.UP)
-	_solid(_hoe_boom, Vector3(0.18, 0.22, bend.length()), s1.position, true, s1.basis)
-	_solid(_hoe_boom, Vector3(0.16, 0.2, (tip - bend).length()), s2.position, true, s2.basis)
+	# Cranked boom: rises, then comes down to the stick's pin.
+	var L := hoe_boom_length
+	var knee := Vector2(-L * 0.5, 0.5)
+	var line := PackedVector2Array([Vector2.ZERO, knee * 0.35])
+	line.append_array(Rig.bend(knee * 0.7, knee, knee.lerp(Vector2(-L, 0.0), 0.35), 7))
+	line.append(Vector2(-L, 0.0))
+	var half := PackedFloat32Array()
+	for p in line:
+		half.append(0.068 + 0.05 * sin(PI * absf(p.x) / L))
+	var boom_w := 0.15
+	Rig.spar(_hoe_boom, line, half, boom_w, 0.0, _mats.paint)
+	var a := Vector3(0.0, knee.y, knee.x)
+	var tip := Vector3(0.0, 0.0, -L)
+	_solid(_hoe_boom, Vector3(0.18, 0.22, a.length()), a * 0.5, true, Basis.looking_at(a, Vector3.UP))
+	_solid(_hoe_boom, Vector3(0.16, 0.2, (tip - a).length()), (a + tip) * 0.5, true, Basis.looking_at(tip - a, Vector3.UP))
 	_hoe_stick = Node3D.new()
 	_hoe_stick.position = tip
 	_hoe_boom.add_child(_hoe_stick)
-	_box(_hoe_stick, Vector3(0.14, 0.18, hoe_stick_length + 0.3), Vector3(0.0, 0.0, -hoe_stick_length * 0.5 + 0.15), yellow)
-	_solid(_hoe_stick, Vector3(0.14, 0.18, hoe_stick_length + 0.3),
-			Vector3(0.0, 0.0, -hoe_stick_length * 0.5 + 0.15), true)
-	_cyl(_hoe_stick, 0.08, 0.25, Vector3.ZERO, steel)
 	_hoe_bucket = Node3D.new()
 	_hoe_bucket.position = Vector3(0.0, 0.0, -hoe_stick_length)
 	_hoe_stick.add_child(_hoe_bucket)
-	_build_hoe_bucket(_hoe_bucket, dark, steel)
+	var stick_w := 0.13
+	var horn := _dress_stick(_hoe_stick, _hoe_bucket, hoe_stick_length, hoe_bucket_length, stick_w, boom_w, 1.25)
+	Rig.digging_bucket(_hoe_bucket, _hoe_profile(), hoe_bucket_length, hoe_bucket_width, 4, stick_w, _mats)
+	_solid(_hoe_stick, Vector3(0.14, 0.18, hoe_stick_length + 0.3),
+			Vector3(0.0, 0.0, -hoe_stick_length * 0.5 + 0.15), true, Basis.IDENTITY, true)
 	_solid(_hoe_bucket, Vector3(hoe_bucket_width, hoe_bucket_length * 0.55, hoe_bucket_length),
-			Vector3(0.0, hoe_bucket_length * 0.275, -hoe_bucket_length * 0.5), true)
+			Vector3(0.0, hoe_bucket_length * 0.275, -hoe_bucket_length * 0.5), true, Basis.IDENTITY, true)
 	# Soil packs against the curved back (+Y) and fills toward the mouth.
 	_hoe_load = _make_load(_hoe_bucket, _hoe_profile(), Vector2(0.0, -1.0), hoe_bucket_width * 0.5)
-	_add_ram(swing, Vector3(0.0, -0.25, -0.1), _hoe_boom, Vector3(0.0, 0.0, -hoe_boom_length * 0.35), yellow, chrome, 1.4)
-	_add_ram(_hoe_boom, bend + Vector3(0.0, 0.12, 0.0), _hoe_stick, Vector3(0.0, 0.0, 0.3), yellow, chrome, 1.3)
-	_add_ram(_hoe_stick, Vector3(0.0, 0.15, -0.1), _hoe_bucket, Vector3(0.0, 0.15, 0.08), yellow, chrome, 1.2)
+	var lug := Vector3(0.0, 0.17, -0.85)
+	Rig.lugs(_hoe_boom, lug, -0.08, 0.1, 0.024, _mats.paint, _mats)
+	_add_ram(swing, foot, _hoe_boom, lug, 0.045)
+	var base := Vector3(0.0, 0.66, -1.12)
+	Rig.lugs(_hoe_boom, base, 0.14, 0.1, 0.024, _mats.paint, _mats)
+	_add_ram(_hoe_boom, base, _hoe_stick, horn, 0.043)
 
 
 ## The load shown in a bucket: a mesh rebuilt to the bucket's inside as the
@@ -545,8 +638,8 @@ func _make_load(parent: Node3D, profile: PackedVector2Array, up: Vector2, half_w
 func _loader_profile() -> PackedVector2Array:
 	var d := loader_bucket_depth
 	return PackedVector2Array([
-		Vector2(0.0, 0.25), Vector2(0.03, 0.05), Vector2(-0.01, -0.15), Vector2(-0.09, -0.3),
-		Vector2(-0.2, -0.37), Vector2(-0.33, -0.38), Vector2(-d, -0.38)])
+		Vector2(-0.09, 0.25), Vector2(-0.075, 0.05), Vector2(-0.1, -0.15), Vector2(-0.17, -0.3),
+		Vector2(-0.27, -0.37), Vector2(-0.39, -0.38), Vector2(-d, -0.38)])
 
 
 ## Backhoe bucket cross-section (z, y): the curved back from the pivot to
@@ -561,64 +654,34 @@ func _hoe_profile() -> PackedVector2Array:
 
 
 ## Front bucket: flat floor ending in the cutting edge, curved back, sides.
-## Pivot at the top-back; the mouth faces forward (-Z).
-func _build_loader_bucket(parent: Node3D, mat: Material, edge_mat: Material) -> void:
+## Pinned to the arms behind its back plate; the mouth faces forward (-Z).
+func _build_loader_bucket() -> void:
+	var parent := _loader_bucket
 	var w := loader_bucket_width
 	var d := loader_bucket_depth
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Profile (z, y) from the top of the back plate round to the cutting edge.
-	var profile := _loader_profile()
-	for k in profile.size() - 1:
-		var a := profile[k]
-		var b := profile[k + 1]
-		st.add_vertex(Vector3(-w * 0.5, a.y, a.x)); st.add_vertex(Vector3(w * 0.5, a.y, a.x)); st.add_vertex(Vector3(-w * 0.5, b.y, b.x))
-		st.add_vertex(Vector3(w * 0.5, a.y, a.x)); st.add_vertex(Vector3(w * 0.5, b.y, b.x)); st.add_vertex(Vector3(-w * 0.5, b.y, b.x))
-	for side in [-w * 0.5, w * 0.5]:
-		var c := Vector3(side, -0.1, -0.35)
-		for k in profile.size() - 1:
-			var a := profile[k]
-			var b := profile[k + 1]
-			st.add_vertex(c); st.add_vertex(Vector3(side, a.y, a.x)); st.add_vertex(Vector3(side, b.y, b.x))
-		st.add_vertex(c); st.add_vertex(Vector3(side, profile[profile.size() - 1].y, profile[profile.size() - 1].x))
-		st.add_vertex(Vector3(side, profile[0].y, profile[0].x))
-	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	var m := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = m
-	parent.add_child(mi)
-	_box(parent, Vector3(w, 0.03, 0.12), Vector3(0.0, -0.38, -d + 0.04), edge_mat)
-
-
-## Backhoe bucket, same construction as the excavator's.
-func _build_hoe_bucket(parent: Node3D, mat: Material, edge_mat: Material) -> void:
-	var L := hoe_bucket_length
-	var hw := hoe_bucket_width * 0.5
-	var segs := 10
-	var profile := _hoe_profile()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for k in segs:
-		var a := profile[k]
-		var b := profile[k + 1]
-		st.add_vertex(Vector3(-hw, a.y, a.x)); st.add_vertex(Vector3(hw, a.y, a.x)); st.add_vertex(Vector3(-hw, b.y, b.x))
-		st.add_vertex(Vector3(hw, a.y, a.x)); st.add_vertex(Vector3(hw, b.y, b.x)); st.add_vertex(Vector3(-hw, b.y, b.x))
-	for side in [-hw, hw]:
-		var c := Vector3(side, profile[segs / 2].y * 0.15, -L * 0.5)
-		for k in segs:
-			var a := profile[k]
-			var b := profile[k + 1]
-			st.add_vertex(c); st.add_vertex(Vector3(side, a.y, a.x)); st.add_vertex(Vector3(side, b.y, b.x))
-	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	var m := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = m
-	parent.add_child(mi)
-	_box(parent, Vector3(hoe_bucket_width, 0.03, 0.06), Vector3(0.0, 0.0, -L), edge_mat)
-	for k in 5:
-		var x := (k - 2.0) * hoe_bucket_width / 5.0
-		_box(parent, Vector3(0.045, 0.04, 0.1), Vector3(x, -0.005, -L - 0.05), edge_mat)
+	var inner := _loader_profile()
+	var outer := PackedVector2Array()
+	for k in inner.size():
+		var t := (inner[mini(k + 1, inner.size() - 1)] - inner[maxi(k - 1, 0)]).normalized()
+		outer.append(inner[k] + Vector2(-t.y, t.x) * 0.022)
+	Rig.add(parent, Rig.band_mesh(outer, inner, w), Vector3.ZERO, _mats.dark)
+	var side := inner.duplicate()
+	side.append(Vector2(-d + 0.03, -0.3))
+	side.append(Vector2(-0.3, 0.2))
+	side.append(Vector2(-0.2, 0.25))
+	for s in [-1.0, 1.0]:
+		Rig.plate(parent, side, 0.03, s * (w * 0.5 - 0.015), _mats.dark)
+		Rig.plate(parent, PackedVector2Array([Vector2(-d - 0.02, -0.39), Vector2(-d + 0.03, -0.3), Vector2(-0.3, 0.2), Vector2(-0.26, 0.17),
+				Vector2(-d + 0.12, -0.36)]), 0.045, s * (w * 0.5), _mats.worn)
+		for e: float in [-1.0, 1.0]:
+			# Ears either side of each arm.
+			var ear := Rig.arc(Vector2.ZERO, 0.075, deg_to_rad(-90.0), deg_to_rad(0.0), 4)
+			ear.append_array(Rig.arc(Vector2(-LOADER_EAR.x, LOADER_EAR.y), 0.055, deg_to_rad(0.0), deg_to_rad(120.0), 5))
+			ear.append_array(PackedVector2Array([Vector2(-0.085, 0.24), Vector2(-0.07, 0.05), Vector2(-0.09, -0.13)]))
+			Rig.plate(parent, ear, 0.025, s * 0.78 + e * 0.076, _mats.dark)
+		Rig.cyl(parent, 0.03, 0.2, Vector3(s * 0.78, 0.0, 0.0), _mats.steel)
+		Rig.cyl(parent, 0.026, 0.2, Vector3(s * 0.78, LOADER_EAR.y, -LOADER_EAR.x), _mats.steel)
+	# Stiffener along the top of the back, and the bolted-on cutting edge.
+	Rig.block(parent, Vector3(w, 0.07, 0.05), Vector3(0.0, 0.235, -0.09), _mats.dark)
+	Rig.plate(parent, PackedVector2Array([Vector2(-d - 0.05, -0.395), Vector2(-d + 0.13, -0.41), Vector2(-d + 0.13, -0.375), Vector2(-d + 0.02, -0.375)]),
+			w, 0.0, _mats.steel)
