@@ -73,14 +73,8 @@ func spawn(origin: Vector3, velocity: Vector3, amounts: Array[float], spread: fl
 				_terrain.deposit(origin, spread, per * (n - k), Soil.pure(m))
 				break
 			var off := Vector3(_rng.randf_range(-1, 1), 0.0, _rng.randf_range(-1, 1)) * spread
-			_pos[_count] = origin + off
-			_vel[_count] = velocity + Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(-0.2, 0.2),
-					_rng.randf_range(-0.3, 0.3))
-			_vol[_count] = per
-			_mat[_count] = m
-			_turn[_count] = _rng.randi() % _turns.size()
-			_color[_count] = Soil.COLOR_LOOSE[m].darkened(_rng.randf_range(0.0, 0.25))
-			_count += 1
+			_add(origin + off, velocity + Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(-0.2, 0.2),
+					_rng.randf_range(-0.3, 0.3)), per, m)
 
 
 func in_flight_volume() -> float:
@@ -93,6 +87,36 @@ func in_flight() -> Array[float]:
 	for k in _count:
 		out[_mat[k]] += _vol[k]
 	return out
+
+
+## Forgets everything in flight.
+func clear() -> void:
+	_count = 0
+	_update_visuals()
+
+
+func save_state() -> Dictionary:
+	return {"pos": _pos.slice(0, _count), "vel": _vel.slice(0, _count), "vol": _vol.slice(0, _count),
+			"mat": _mat.slice(0, _count)}
+
+
+## Puts back the clumps from [method save_state] (none if it is empty).
+func load_state(state: Dictionary) -> void:
+	_count = 0
+	if not state.is_empty():
+		for k in mini(state.pos.size(), max_particles):
+			_add(state.pos[k], state.vel[k], state.vol[k], state.mat[k])
+	_update_visuals()
+
+
+func _add(pos: Vector3, vel: Vector3, volume: float, material: int) -> void:
+	_pos[_count] = pos
+	_vel[_count] = vel
+	_vol[_count] = volume
+	_mat[_count] = material
+	_turn[_count] = _rng.randi() % _turns.size()
+	_color[_count] = Soil.COLOR_LOOSE[material].darkened(_rng.randf_range(0.0, 0.25))
+	_count += 1
 
 
 func _physics_process(delta: float) -> void:

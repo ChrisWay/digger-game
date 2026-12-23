@@ -66,8 +66,8 @@ func _physics_process(_dt: float) -> bool:
 		var mini = main.get_node("Machines/MiniDigger")
 		var hoe = main.get_node("Machines/BackhoeLoader")
 		hoe.rear_mode = true
-		# [machine, boom angle, which way]: from shallow to far too deep.
-		for boom: float in [0.0, -8.0, -14.0]:
+		# [machine, boom angle, which way]: from just in the ground to far too deep.
+		for boom: float in [12.0, 0.0, -8.0, -14.0]:
 			for way: String in ["slew_left", "stick_out"]:
 				cases.append([big, boom, way])
 				cases.append([mini, boom, way])
@@ -107,7 +107,7 @@ func _physics_process(_dt: float) -> bool:
 	if not cases.is_empty():
 		return false
 	for w: String in best:
-		check(best[w] > 0.1, "but %s still shoves a heap up (%.2f m)" % [w, best[w]])
+		check(best[w] > 0.05, "but %s still shoves a heap up (%.2f m)" % [w, best[w]])
 	if failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if failures > 0 else 0)

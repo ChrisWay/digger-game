@@ -49,6 +49,7 @@ func _physics_process(dt: float) -> bool:
 		ground = [t.height.duplicate(), t.loose_mat.duplicate(), t.compaction.duplicate()]
 		career.save_path = "user://test_career_%d.cfg" % OS.get_process_id()
 		career.load_progress()
+		main.get_node("Sites").dir = "user://test_lessons_%d" % OS.get_process_id()  # not the player's
 		career.level_finished.connect(func(l, earned, unlocked): finished.append([l, earned, unlocked]))
 		var only := OS.get_cmdline_user_args()
 		for l in career.in_group(true):
@@ -123,6 +124,10 @@ func _start(l) -> void:
 func _finish() -> bool:
 	if FileAccess.file_exists(career.save_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(career.save_path))
+	var sites = main.get_node("Sites")
+	if DirAccess.dir_exists_absolute(sites.dir):
+		sites.erase(0)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(sites.dir))
 	if failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if failures > 0 else 0)

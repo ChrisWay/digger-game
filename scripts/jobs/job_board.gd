@@ -60,10 +60,29 @@ func play_level(job: Job, heading: String) -> void:
 	_apply_grade(job.grade_target())
 
 
-## Back to the list of site jobs, all to be done again.
-func end_level() -> void:
+## The site jobs begun so far, and which one is on the board.
+func save_state() -> Dictionary:
+	var begun := {}
+	for k in jobs.size():
+		if _started[k]:
+			begun[String(jobs[k].name)] = jobs[k].save_state()
+	return {"active": String(jobs[active].name), "jobs": begun}
+
+
+## Back to the list of site jobs as it was at [method save_state], or with all
+## of them to be done if [param state] is empty. Load the ground first.
+func load_state(state: Dictionary) -> void:
 	level_name = ""
-	reset_all()
+	var begun: Dictionary = state.get("jobs", {})
+	var on_board := active
+	for k in jobs.size():
+		var id := String(jobs[k].name)
+		_started[k] = begun.has(id)
+		if _started[k]:
+			jobs[k].resume(begun[id])
+		if state.get("active") == id:
+			on_board = k
+	_select(on_board)
 
 
 func _show(job: Job) -> void:

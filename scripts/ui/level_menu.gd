@@ -1,31 +1,41 @@
 class_name LevelMenu
 extends CanvasLayer
-## The level menu (Esc) and the results shown at the end of a level. The game
-## is paused while the menu is up. Works with a mouse, the keyboard or a
-## gamepad.
+## The menu (Esc) of levels and free dig sites, and the results shown at the
+## end of a level. The game is paused while the menu is up. Works with a mouse,
+## the keyboard or a gamepad.
 
 signal play(level: Level)
+## Carry on with the site played last.
 signal free_dig
+signal open_site(slot: int)
+signal clear_site(slot: int)
+## The menu is about to open.
+signal opening
 ## The menu was opened or closed.
 signal toggled(open: bool)
 
 @export var career_path: NodePath
+@export var sites_path: NodePath
 
 ## Seconds between finishing a level and showing the results.
 const RESULTS_AFTER := 1.2
 
 var _career: Career
+var _sites: Sites
 var _root: Control
 var _rank: Label
 var _stars: Label
 var _cards := {}  ## Level -> its Button
+var _site_cards: Array[Button] = []
 var _resume: Button
 var _restart: Button
-var _free: Button
 var _unlock: Button
 var _about_title: Label
 var _about_text: Label
 var _about_goals: VBoxContainer
+var _clear: Button
+var _clear_slot := -1  ## the site it is about
+var _clear_asked := false
 var _results: Control
 var _results_box: VBoxContainer
 var _results_wait := 0.0
@@ -36,6 +46,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 10
 	_career = get_node(career_path) as Career
+	_sites = get_node(sites_path) as Sites
 	_career.level_finished.connect(func(l: Level, earned: int, unlocked: Array[Level]) -> void:
 		_pending = [l, earned, unlocked]
 		_results_wait = RESULTS_AFTER)
@@ -49,14 +60,21 @@ func is_open() -> bool:
 	return _root.visible
 
 
-func open() -> void:
+## Opens the menu on what is being played, or on the site in [param slot].
+func open(slot := -1) -> void:
+	if not is_open():
+		opening.emit()
 	_results.visible = false
 	_refresh()
 	_root.visible = true
 	get_tree().paused = true
 	toggled.emit(true)
+	if slot < 0 and _career.current == null:
+		slot = _sites.open_slot
 	var to := _career.current if _career.current else _career.next_level()
-	(_cards[to if to else _career.levels[0]] as Button).grab_focus()
+	var card: Button = _site_cards[slot] if slot >= 0 else _cards[to if to else _career.levels[0]]
+	card.grab_focus()
+	card.focus_entered.emit()  # it may have had the focus already
 
 
 func close() -> void:
@@ -72,12 +90,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("menu"):
 		get_viewport().set_input_as_handled()
 		if is_open():
-			close()
+			_carry_on()
 		else:
 			open()
 	elif is_open() and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		close()
+		_carry_on()
 
 
 func _process(delta: float) -> void:
@@ -85,6 +103,27 @@ func _process(delta: float) -> void:
 		_results_wait -= delta
 		if _results_wait <= 0.0:
 			_show_results()
+
+
+## Back to what was being played, or to the last site if nothing was.
+func _carry_on() -> void:
+	close()
+	if not _playing():
+		free_dig.emit()
+
+
+func _playing() -> bool:
+	return _career.current != null or _sites.open_slot >= 0
+
+
+func _choose_site(slot: int) -> void:
+	if _sites.problem(slot) != "":
+		return
+	var there := _career.current == null and slot == _sites.open_slot
+	_hide_results()
+	close()
+	if not there:
+		open_site.emit(slot)
 
 
 func _choose(l: Level) -> void:
@@ -107,9 +146,10 @@ func _refresh() -> void:
 	_rank.text = _career.rank()
 	_stars.text = "%d of %d stars" % [_career.total_stars(), _career.max_stars()]
 	_unlock.text = "Every level unlocked: %s" % ("on" if _career.unlock_all else "off")
-	_resume.text = "Resume" if _career.current else "Free dig"
+	_resume.text = "Resume" if _playing() else "Free dig"
 	_restart.visible = _career.current != null
-	_free.visible = _career.current != null
+	for k in _site_cards.size():
+		_refresh_site(k)
 	for l: Level in _cards:
 		var card: Button = _cards[l]
 		var open_ := _career.is_unlocked(l)
@@ -126,10 +166,74 @@ func _refresh() -> void:
 		card.modulate = Color.WHITE if open_ else Color(1, 1, 1, 0.45)
 
 
-func _describe(l: Level) -> void:
-	_about_title.text = "%s: %s" % [_career.heading(l), l.job.title]
+func _refresh_site(slot: int) -> void:
+	var card := _site_cards[slot]
+	var info := _sites.info(slot)
+	var bad := _sites.problem(slot) != ""
+	(card.get_meta("played") as Label).text = "" if info.is_empty() else "Played %s" % _duration(info.played)
+	var state: Label = card.get_meta("state")
+	if bad:
+		state.text = "Can't be opened"
+	elif slot == _sites.open_slot:
+		state.text = "Playing"
+	else:
+		state.text = "Empty" if info.is_empty() else _when(info.saved)
+	card.modulate = Color(1, 1, 1, 0.45) if bad else Color.WHITE
+	var picture: TextureRect = card.get_meta("picture")
+	var jpg: PackedByteArray = info.get("picture", PackedByteArray())
+	if jpg != picture.get_meta("jpg", PackedByteArray()):
+		picture.set_meta("jpg", jpg)
+		var img := Image.new()
+		picture.texture = ImageTexture.create_from_image(img) \
+				if not jpg.is_empty() and img.load_jpg_from_buffer(jpg) == OK else null
+
+
+func _describe_site(slot: int) -> void:
+	_about_title.text = "Free dig: Site %d" % (slot + 1)
+	_clear_goals()
+	_offer_clear(slot if _sites.used(slot) else -1)
+	var info := _sites.info(slot)
+	if _sites.problem(slot) != "":
+		_about_text.text = "This site can't be opened. %s It is kept in %s" % [_sites.problem(slot),
+				ProjectSettings.globalize_path(_sites.path(slot))]
+	elif info.is_empty():
+		_about_text.text = "Start a new site: every machine, every job and the terrain brush, with nothing locked. " \
+				+ "It saves itself as you play."
+	else:
+		_about_text.text = ("Your holes, heaps and machines are as you left them. This site saves itself as you play, "
+				+ "and was last saved %s.") % _when(info.saved)
+
+
+## Shows the button that empties [param slot] (-1 hides it).
+func _offer_clear(slot: int) -> void:
+	_clear_slot = slot
+	_clear_asked = false
+	_clear.visible = slot >= 0
+	_clear.text = "Clear this site"
+
+
+## The first press asks, the second does it.
+func _on_clear() -> void:
+	if not _clear_asked:
+		_clear_asked = true
+		_clear.text = "Press again to clear Site %d for good" % (_clear_slot + 1)
+		return
+	var slot := _clear_slot
+	clear_site.emit(slot)
+	_refresh()
+	_site_cards[slot].grab_focus()
+	_describe_site(slot)
+
+
+func _clear_goals() -> void:
 	for c in _about_goals.get_children():
 		c.queue_free()
+
+
+func _describe(l: Level) -> void:
+	_offer_clear(-1)
+	_about_title.text = "%s: %s" % [_career.heading(l), l.job.title]
+	_clear_goals()
 	if not _career.is_unlocked(l):
 		var names: Array[String] = []
 		for m in _career.missing(l):
@@ -192,14 +296,12 @@ func _build_menu() -> void:
 	score.add_child(_stars)
 
 	for training: bool in [true, false]:
-		page.add_child(_label("Training" if training else "Site jobs", 18, Color(1, 1, 1, 0.85)))
-		var grid := GridContainer.new()
-		grid.columns = 5
-		grid.add_theme_constant_override("h_separation", 10)
-		grid.add_theme_constant_override("v_separation", 10)
-		page.add_child(grid)
+		var grid := _section(page, "Training" if training else "Site jobs")
 		for l in _career.in_group(training):
 			grid.add_child(_card(l))
+	var plots := _section(page, "Free dig")
+	for k in Sites.SLOTS:
+		plots.add_child(_site_card(k))
 
 	var about := PanelContainer.new()
 	about.custom_minimum_size = Vector2(0, 158)
@@ -216,18 +318,18 @@ func _build_menu() -> void:
 	_about_goals = VBoxContainer.new()
 	_about_goals.add_theme_constant_override("separation", 1)
 	av.add_child(_about_goals)
+	_clear = _button("", _on_clear)
+	_clear.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_clear.visible = false
+	av.add_child(_clear)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	page.add_child(row)
-	_resume = _button("Resume", close)
+	_resume = _button("Resume", _carry_on)
 	row.add_child(_resume)
 	_restart = _button("Start level again", func() -> void: _choose(_career.current))
 	row.add_child(_restart)
-	_free = _button("Free dig", func() -> void:
-		close()
-		free_dig.emit())
-	row.add_child(_free)
 	row.add_child(_button("Quit", func() -> void: get_tree().quit()))
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -239,7 +341,55 @@ func _build_menu() -> void:
 	row.add_child(_unlock)
 
 
+## A heading and the grid for its cards.
+func _section(page: Container, title: String) -> GridContainer:
+	page.add_child(_label(title, 18, Color(1, 1, 1, 0.85)))
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	page.add_child(grid)
+	return grid
+
+
 func _card(l: Level) -> Button:
+	var b := _blank_card()
+	var foot := _fill_card(b, "%d. %s" % [_career.in_group(l.training).find(l) + 1, l.job.title],
+			_label(l.machine.display_name, 12, Color(1, 1, 1, 0.55)))
+	var stars := StarRow.new(18.0)
+	foot.add_child(stars)
+	foot.move_child(stars, 0)
+	b.set_meta("stars", stars)
+	b.pressed.connect(_choose.bind(l))
+	b.focus_entered.connect(_describe.bind(l))
+	_cards[l] = b
+	return b
+
+
+## A free dig site: like a level's card, on a picture of the site.
+func _site_card(slot: int) -> Button:
+	var b := _blank_card()
+	var picture := TextureRect.new()
+	# Inside the border that shows which card is chosen.
+	picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 3)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	picture.modulate = Color(0.62, 0.62, 0.62)
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(picture)
+	var played := _label("", 12, Color(1, 1, 1, 0.85))
+	_fill_card(b, "Site %d" % (slot + 1), played)
+	for l: Label in b.find_children("*", "Label", true, false):
+		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	b.set_meta("picture", picture)
+	b.set_meta("played", played)
+	b.pressed.connect(_choose_site.bind(slot))
+	b.focus_entered.connect(_describe_site.bind(slot))
+	_site_cards.append(b)
+	return b
+
+
+func _blank_card() -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(216, 92)
 	b.add_theme_stylebox_override("normal", _box(Color(0.16, 0.17, 0.2, 0.95), 10))
@@ -249,30 +399,30 @@ func _card(l: Level) -> Button:
 	focus.set_border_width_all(2)
 	focus.border_color = Color(1.0, 0.8, 0.3)
 	b.add_theme_stylebox_override("focus", focus)
+	b.mouse_entered.connect(b.grab_focus)
+	return b
+
+
+## Puts a title and [param second] line on a card, and returns the row at its
+## foot. That ends in a label for the card's state (its "state" meta).
+func _fill_card(b: Button, title: String, second: Label) -> HBoxContainer:
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
 	v.add_theme_constant_override("separation", 1)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(v)
-	v.add_child(_label("%d. %s" % [_career.in_group(l.training).find(l) + 1, l.job.title], 15))
-	v.add_child(_label(l.machine.display_name, 12, Color(1, 1, 1, 0.55)))
+	v.add_child(_label(title, 15))
+	v.add_child(second)
 	var foot := HBoxContainer.new()
 	foot.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(foot)
-	var stars := StarRow.new(18.0)
-	foot.add_child(stars)
 	var state := _label("", 12, Color(1, 1, 1, 0.7))
 	state.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	state.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	foot.add_child(state)
-	b.set_meta("stars", stars)
 	b.set_meta("state", state)
-	b.pressed.connect(_choose.bind(l))
-	b.focus_entered.connect(_describe.bind(l))
-	b.mouse_entered.connect(b.grab_focus)
-	_cards[l] = b
-	return b
+	return foot
 
 
 # --- results ------------------------------------------------------------
@@ -329,6 +479,29 @@ func _show_results() -> void:
 
 
 # --- helpers ------------------------------------------------------------
+
+func _duration(t: float) -> String:
+	var minutes := int(t / 60.0)
+	if minutes < 1:
+		return "under a minute"
+	return "%d min" % minutes if minutes < 60 else "%d h %d min" % [minutes / 60, minutes % 60]
+
+
+## [param unix] time as the player's clock had it: "just now", "today 14:05"
+## or "3 Mar 14:05".
+func _when(unix: float) -> String:
+	var now := Time.get_unix_time_from_system()
+	if absf(now - unix) < 60.0:
+		return "just now"
+	var offset: int = Time.get_time_zone_from_system().bias * 60
+	var d := Time.get_datetime_dict_from_unix_time(int(unix) + offset)
+	var today := Time.get_datetime_dict_from_unix_time(int(now) + offset)
+	var clock := "%02d:%02d" % [d.hour, d.minute]
+	if d.year == today.year and d.month == today.month and d.day == today.day:
+		return "today " + clock
+	const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+	return "%d %s %s" % [d.day, MONTHS[d.month - 1], clock]
+
 
 func _time(t: float) -> String:
 	return "%d:%02d" % [int(t) / 60, int(t) % 60]

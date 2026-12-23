@@ -23,7 +23,7 @@ but it bulks up when you dig it and packs down when you roll it.
 
 ### Levels
 
-The game opens on the level menu (`Esc`, or Start on a gamepad, brings it back
+The game opens on the menu (`Esc`, or Start on a gamepad, brings it back
 at any time). There are nine training levels, each teaching one skill, and the
 five site jobs below:
 
@@ -51,8 +51,13 @@ in time, and do it cleanly (don't tip over, and don't over-dig where depth
 matters). A star is kept once earned, and stars add up to a rank. Progress is
 saved in `user://career.cfg`. The menu can also unlock every level at once.
 
-**Free dig** is the open site as before: every machine, every job and the
-terrain brush, nothing locked and nothing scored.
+**Free dig** is the open site: every machine, every job and the terrain brush,
+nothing locked and nothing scored. There are five sites in the menu, and each
+one is kept: the holes and heaps, the machines and what is in their buckets, the
+truck, the weather and how far you got with the jobs. A site saves itself every
+minute, and whenever you open the menu, switch to another window or quit, so
+there is no save button. **Clear this site** in the menu (or `F5` twice on the
+site) starts it afresh.
 
 ### Jobs
 
@@ -351,6 +356,21 @@ uses the player's controls, so a lesson that can't be finished fails the test.
 Add `-- dig` to the command to run just one (the ids are in `Career.LESSONS`), and `-- dig
 trace` to watch what the driver is doing. The times to beat are guesses.
 
+## How sites are saved
+
+`Sites` (`scripts/site/sites.gd`) keeps one file per site in `user://sites`
+(about 8 MB each). It packs and writes them on a background thread, into a
+temporary file that replaces the old one once it is complete. `main.gd` decides
+what goes in: the terrain, the machines and the things in `ON_SITE`, each by the
+name of its node.
+
+To save something new, give its node `save_state()`, which returns a dictionary
+of plain values and copies, and `load_state(state)`, which puts them back or
+makes the thing as new when it gets an empty dictionary. Then add it to
+`ON_SITE`. Older files don't mention it, so on those sites it starts as new.
+A file that is damaged, from a newer version or from a terrain of another size
+isn't opened or changed, and the menu says why.
+
 ## Sound
 
 `scripts/audio/machine_audio.gd` synthesises the active machine's sound on
@@ -377,6 +397,7 @@ godot --headless --path . -s res://tests/test_solids.gd
 godot --headless --path . -s res://tests/test_shove.gd
 godot --headless --fixed-fps 60 --path . -s res://tests/test_lessons.gd
 godot --headless --path . -s res://tests/test_menu.gd
+godot --headless --path . -s res://tests/test_sites.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
@@ -396,7 +417,7 @@ renderer you may also see harmless `mesh_get_surface_count` errors.)
 ```
 project.godot            Godot project settings
 scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
-scripts/main.gd          Active machine, camera modes, resets, starting levels
+scripts/main.gd          Active machine, camera modes, resets, starting levels, opening and saving sites
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
 scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# settling solver (optional)
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
@@ -405,6 +426,7 @@ scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
 scripts/jobs/            Site jobs and the job panel
 scripts/career/          Levels, unlocking, stars and saved progress
+scripts/site/            Saved free dig sites
 scripts/training/        Training lessons and their steps
 scripts/world/           Weather (rain, wetness)
 scripts/audio/           Procedural machine sound

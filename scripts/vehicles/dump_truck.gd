@@ -83,6 +83,28 @@ func reset() -> void:
 	_update_load_visual()
 
 
+func save_state() -> Dictionary:
+	return {"state": state, "pos": global_position, "timer": _timer, "speed": _speed,
+			"load": load_mix.duplicate(), "delivered": loads_delivered}
+
+
+## Puts the truck back as it was at [method save_state], or parked and empty if
+## [param saved] is empty.
+func load_state(saved: Dictionary) -> void:
+	reset()
+	if saved.is_empty():
+		return
+	state = saved.state
+	global_position = saved.pos
+	_timer = saved.timer
+	_speed = saved.speed
+	load_mix.assign(saved.load)
+	fill = Soil.total(load_mix)
+	loads_delivered = saved.delivered
+	visible = state != State.AWAY
+	_update_load_visual()
+
+
 func _load_height() -> float:
 	return clampf(fill / (body_size.x * body_size.z), 0.0, body_size.y * 1.3)
 

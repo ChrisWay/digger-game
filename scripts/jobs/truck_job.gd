@@ -8,9 +8,12 @@ extends Job
 var _truck: DumpTruck
 
 
+func _survey() -> void:
+	_truck = get_node(truck_path) as DumpTruck
+
+
 func start() -> void:
 	super()
-	_truck = get_node(truck_path) as DumpTruck
 	_truck.reset()
 
 

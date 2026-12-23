@@ -12,13 +12,26 @@ var _high := 0
 var _low := 0
 
 
-func start() -> void:
+func _survey() -> void:
 	_cells = _cells_in_rect(global_position, size)
+
+
+func start() -> void:
+	super()
 	var sum := 0.0
 	for i in _cells:
 		sum += terrain.height[i]
 	target_level = sum / maxf(_cells.size(), 1)
-	super()
+
+
+## The level comes from the ground as it was before any work was done.
+func save_state() -> Dictionary:
+	return super().merged({"level": target_level})
+
+
+func resume(state: Dictionary) -> void:
+	super(state)
+	target_level = state.level
 
 
 func grade_target() -> Dictionary:
