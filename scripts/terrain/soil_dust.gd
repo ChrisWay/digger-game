@@ -72,6 +72,8 @@ func _dustiness(material: int) -> float:
 
 ## Makes one puff, about [param size] m in radius to start with.
 func puff(pos: Vector3, material: int, size: float) -> void:
+	if _terrain.water and _terrain.water.depth_at(pos) > 0.0:
+		return
 	var c := Soil.COLOR_LOOSE[material].lerp(Color(0.85, 0.8, 0.72), 0.5).srgb_to_linear()
 	c.a = _rng.randf_range(0.45, 0.8) * minf(strength, 1.0)
 	var off := Vector3(_rng.randf_range(-0.15, 0.15), 0.0, _rng.randf_range(-0.15, 0.15))

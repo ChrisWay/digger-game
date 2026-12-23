@@ -20,6 +20,7 @@ const PICTURE_PART := Rect2(0.26, 0.32, 0.48, 0.36)
 const PICTURE_WIDTH := 420
 
 @onready var terrain: DigTerrain = $Terrain
+@onready var water: SiteWater = $Water
 @onready var rig: OrbitCamera = $CameraRig
 @onready var tool: DigTool = $DigTool
 @onready var hud = $HUD
@@ -233,6 +234,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full
 				else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	elif event.is_action_pressed("pump"):
+		hud.notice(water.toggle_pump(tool.cursor_pos if rig.mode == OrbitCamera.Mode.FREE
+				else active.global_position))
 	elif event.is_action_pressed("toggle_help"):
 		hud.show_help = not hud.show_help
 

@@ -1,8 +1,9 @@
 extends SceneTree
 ## Headless checks of the saved free dig sites: a worked site comes back as it
 ## was (ground, machines and their loads, truck, jobs, weather), also in a new
-## game and after playing a level. Checks slots, clearing, resets, files from
-## before something was added to the game, and files that can't be used.
+## game and after playing a level, and so do its water and pumps. Checks slots,
+## clearing, resets, files from before something was added to the game, and files
+## that can't be used.
 ## Run:  godot --headless --path . -s res://tests/test_sites.gd
 
 const GROUND := ["height", "loose", "loose_mat", "grass", "compaction", "orig", "sand_mask"]
@@ -170,6 +171,37 @@ func _run() -> void:
 	check(not sites.used(2) and not FileAccess.file_exists(sites.path(2)), "and then empties it")
 	menu.close()
 	check(FileAccess.get_md5(sites.path(0)) == first_was, "the first site hasn't changed")
+
+	print("a flooded site")
+	var w = main.get_node("Water")
+	main.open_site(2)
+	check(w.is_dry(), "a new site is dry")
+	var at := Vector3(-2.0, 0.0, -30.0)
+	var level: float = t.get_height_at(at) - 1.0
+	for z in 8:
+		for x in 8:
+			t.carve(at + Vector3(x - 3.5, 0.0, z - 3.5) * 0.4, 0.45, level)
+	t.settle_fully()
+	w.pour(at, 4.0, 1.0)
+	w.run(15.0)
+	w.toggle_pump(at)
+	await _frames(20)
+	var water: float = w.volume()
+	main.save_site()
+	sites.finish_writing()
+	main.play_level(main.career.levels[0])
+	check(w.is_dry() and w.pumps.is_empty(), "a level starts dry")
+	await _new_game()
+	w = main.get_node("Water")
+	main.open_site(2)
+	check(water > 3.0 and absf(w.volume() - water) < 1e-3, "the water comes back in a new game (%.3f, %.3f m3)"
+			% [w.volume(), water])
+	check(w.pumps.size() == 1, "and so does the pump")
+	await _frames(60)
+	check(w.pumps[0].running and w.volume() < water - 0.05, "which carries on pumping")
+	main.clear_site(2)
+	check(w.is_dry() and w.pumps.is_empty(), "clearing the site dries it")
+	main._since_save = 0.0
 
 	print("files from other versions, and broken ones")
 	var good := FileAccess.get_file_as_bytes(sites.path(0))

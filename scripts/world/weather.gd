@@ -1,7 +1,8 @@
 class_name Weather
 extends Node
 ## Rain on and off (R). Rain darkens the sky, falls around the camera and
-## soaks the ground over about a minute; once it stops the ground dries over
+## soaks the ground over about a minute, and collects in pits (see
+## [SiteWater]). Once it stops the ground dries over
 ## a few minutes. Wetness changes how every soil behaves (see [Soil]).
 
 @export var terrain_path: NodePath
@@ -55,6 +56,8 @@ func _process(delta: float) -> void:
 		_terrain.moisture = _terrain.moisture + delta / wet_up_time
 	else:
 		_terrain.moisture = _terrain.moisture - delta / dry_out_time
+	if _terrain.water:
+		_terrain.water.raining = raining
 	_gloom = move_toward(_gloom, 1.0 if raining else 0.0, delta / 6.0)
 	_sun.light_energy = lerpf(_sun_energy, _sun_energy * 0.25, _gloom)
 	var sky_mat := _env.sky.sky_material as ProceduralSkyMaterial

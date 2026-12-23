@@ -27,6 +27,9 @@ extends Node3D
 ## hiding the seams). Each chunk has its own HeightMapShape3D for collision.
 
 signal terrain_changed
+## The ground in [param rect] (in vertices) has moved: dug, tipped on, pressed
+## or slid.
+signal ground_changed(rect: Rect2i)
 ## Loose soil is sliding at [param pos] (world space): it moved by [param drop]
 ## metres this frame. Only a few random spots on each slide are reported.
 signal soil_slid(pos: Vector3, drop: float, material: int)
@@ -102,6 +105,9 @@ signal soil_slid(pos: Vector3, drop: float, material: int)
 ## Clods and stones scattered over loose soil near the camera, per grid cell.
 ## 0 turns them off.
 @export_range(0.0, 4.0) var clods_per_cell: float = 1.5
+
+## The water on site, if there is any to be had. Set by [SiteWater].
+var water: SiteWater
 
 var verts_per_side: int
 var height := PackedFloat32Array() ## total surface height per vertex
@@ -644,6 +650,11 @@ func settle_fully(max_iterations: int = 10000) -> int:
 		_next_region()
 	_flush_dirty()
 	return n
+
+
+## Everything touched since the last reset, in vertices.
+func worked_area() -> Rect2i:
+	return _disturbed
 
 
 func is_settling() -> bool:
@@ -1243,6 +1254,7 @@ func _touch(rect: Rect2i) -> void:
 func _mark_dirty(rect: Rect2i) -> void:
 	if not rect.has_area():
 		return
+	ground_changed.emit(rect)
 	var cpc := cells / chunk_cells
 	# Normals depend on neighbours, so widen by one when picking chunks.
 	var r := rect.grow(1)

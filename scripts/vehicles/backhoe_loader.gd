@@ -106,6 +106,7 @@ func _ready() -> void:
 	_foot_half_length = wheelbase * 0.5
 	_foot_half_width = axle_track * 0.5
 	max_climb_deg = 28.0
+	max_wade = 0.8
 	wheeled = true
 	compaction_per_pass = 0.22
 	operating_mass = 8000.0

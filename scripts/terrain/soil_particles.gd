@@ -147,6 +147,8 @@ func _step(delta: float) -> void:
 			continue
 		if _pos[k].y <= ground:
 			var r := pow(_vol[k], 1.0 / 3.0) * 1.5
+			if _terrain.water:
+				_terrain.water.splash(_pos[k], _vol[k])
 			_terrain.deposit(_pos[k], maxf(r, _terrain.cell_size), _vol[k], Soil.pure(_mat[k]))
 			landed += _vol[k]
 			touched_down = [_pos[k], touched_down[1] + _vol[k], _mat[k]]

@@ -70,6 +70,8 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 	var holds := capacity * clampf((mouth.dot(Vector3.UP) + 0.6) / 0.9, 0.0, 1.0)
 	var solid_cut := 0.0
 	var speed := vel.length()
+	if speed > 0.1 and terrain.water and terrain.water.submerged(edge) > 0.0:
+		terrain.water.stir(edge, vel, width * 0.6)
 	if speed > 0.02:
 		var side := xf.basis.x.normalized()
 		var n := maxi(1, int(ceil(width / 0.5)))

@@ -53,8 +53,8 @@ saved in `user://career.cfg`. The menu can also unlock every level at once.
 
 **Free dig** is the open site: every machine, every job and the terrain brush,
 nothing locked and nothing scored. There are five sites in the menu, and each
-one is kept: the holes and heaps, the machines and what is in their buckets, the
-truck, the weather and how far you got with the jobs. A site saves itself every
+one is kept: the holes and heaps, water and pumps, the machines and what is in
+their buckets, the truck, the weather and how far you got with the jobs. A site saves itself every
 minute, and whenever you open the menu, switch to another window or quit, so
 there is no save button. **Clear this site** in the menu (or `F5` twice on the
 site) starts it afresh.
@@ -111,6 +111,7 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Choose / go back in the menu | `Enter` / `Esc` | A / B |
 | Next job (free dig) | `M` | |
 | Rain on / off | `R` | |
+| Put a pump in the nearest water, or pick it up | `P` | B |
 | Cycle camera (follow, cab, free) | `C` | Back |
 | Look / orbit | Middle mouse drag | |
 | Zoom | Mouse wheel | |
@@ -170,6 +171,8 @@ sitting on **undisturbed** native ground.
   few minutes. Wet clay and topsoil slump (clay trench walls cave in), while
   damp sand stands steeper than dry sand. Gravel barely changes. Wet ground
   looks darker and shinier.
+- **Water** collects in pits, trenches and ruts while it rains: see
+  "How the water works" below.
 - **Tracks and tyres** sink into loose material (up to 25 cm) and shove it
   out to the sides, leaving ruts. Native ground is firm.
 - **Compaction**: every loose column also stores how compacted it is (0 to
@@ -260,9 +263,49 @@ The F3 overlay shows:
 - machine and soil clump time;
 - settling time, passes, regions and cells;
 - rain re-check time and the cells the C# solver copied back;
-- mesh rebuilds.
+- mesh rebuilds;
+- water: time, tiles moving, and how fast it runs compared with real time.
 
 Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
+
+## How the water works
+
+Rain doesn't only wet the ground. What falls on worked ground runs downhill and
+collects in pits, trenches and ruts, and a 1 m deep pit is full after two or three
+minutes. A pit that is full runs over onto the grass, which soaks it up. To get
+rid of the water:
+
+- **Dig it a way out.** Cut a trench from the pit to somewhere lower and it runs
+  off, as fast as the trench lets it.
+- **Pump it.** `P` stands a pump in the deepest water within 8 m of your
+  machine (or of the brush, in the free camera), with a hose to the side of the
+  site. It stops when only a puddle is left and starts again when more comes in.
+  `P` near a pump picks it up. You can have four.
+- **Wait.** Sand and gravel drain by themselves over some minutes. Clay hardly does.
+
+Soil tipped into water pushes it up. Machines wade slowly and won't be driven into
+water over their engines (`max_wade`: 50 cm for the mini digger, 1.2 m for the
+20 t excavator), but can always get back out. Resetting the site or starting a level
+dries it.
+
+`SiteWater` (`scripts/world/site_water.gd`) is a grid of columns like the ground,
+but 25 cm apart. Each stores the depth of its water, and each side between two
+columns how fast water flows through it. That flow speeds up down the slope of
+the water's surface and is slowed by the ground (the shallow water equations in
+their "local inertial" form), so levels even out, waves slosh and trenches run
+without any special cases. Water only ever moves from one column to the next,
+and rain, soaking away and pumping are added up separately (`added`, `soaked`,
+`pumped`), so the tests can check that none goes missing. Rainfall, soaking rates and the pump
+are sped up a great deal to suit a game, and are guesses to tune (`rain_rate`,
+`pump_rate`, `SOAK`).
+
+Only 4 m tiles where water is moving are worked on, within `budget_ms` a frame.
+A flooded 12 m pit takes about 2 ms, a still pond and a dry site nothing. With
+more than fits in the budget the water runs slower instead of dropping the frame rate. The
+F3 overlay shows its time, tiles and speed. `WaterSurface` hands the depths to the
+graphics card, which shapes and shades the surface (`shaders/water.gdshader`).
+
+The water and the pumps are kept with a saved site (see "How sites are saved").
 
 ## How the machines work
 
@@ -406,6 +449,7 @@ godot --headless --path . -s res://tests/test_solids.gd
 godot --headless --path . -s res://tests/test_shove.gd
 godot --headless --fixed-fps 60 --path . -s res://tests/test_lessons.gd
 godot --headless --path . -s res://tests/test_menu.gd
+godot --headless --path . -s res://tests/test_water.gd
 godot --headless --path . -s res://tests/test_sites.gd
 godot --headless --path . -s res://tests/test_models.gd
 ```
@@ -431,14 +475,14 @@ scripts/main.gd          Active machine, camera modes, resets, starting levels, 
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
 scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# settling solver (optional)
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
-shaders/                 Ground, clods and dust
+shaders/                 Ground, clods, dust and water
 scripts/camera/          Follow / cab / free camera
 scripts/tools/           Debug terrain brush
 scripts/jobs/            Site jobs and the job panel
 scripts/career/          Levels, unlocking, stars and saved progress
 scripts/site/            Saved free dig sites
 scripts/training/        Training lessons and their steps
-scripts/world/           Weather (rain, wetness)
+scripts/world/           Weather (rain, wetness), water and pumps, scenery
 scripts/audio/           Procedural machine sound
 scripts/ui/              HUD, help, level menu, lesson panel and control diagram
 tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)

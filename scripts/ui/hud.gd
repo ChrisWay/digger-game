@@ -34,7 +34,8 @@ var _grade_ground: Label
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
 Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscreen   F3 stats   H hide help   Esc menu
-            Bars: bucket load, stability (Backspace rights a tipped machine)"""
+            Bars: bucket load, stability (Backspace rights a tipped machine)
+P           pump out water near by (B on a gamepad), again to pick the pump up"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
 MMB drag orbit   Shift+MMB pan   Wheel zoom   WASD pan   Q/E rotate
 Gamepad: left stick pan, right stick orbit, RT / LT zoom in / out
@@ -92,7 +93,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## F3 overlay: where the frame time goes.
 func _update_stats() -> void:
-	_stats.position.y = get_viewport().get_visible_rect().size.y - 190
+	_stats.position.y = get_viewport().get_visible_rect().size.y - 210
 	# Physics steps run this frame: more than one means the game is catching
 	# up, and every step costs the full physics time again.
 	var pf := Engine.get_physics_frames()
@@ -105,12 +106,14 @@ func _update_stats() -> void:
 		_clump_ms = lerpf(_clump_ms, p.stats_us / 1000.0, 0.1)
 		p.stats_us = 0
 	var a: Rect2i = _terrain._active
+	var water := _terrain.water
 	_stats.text = """Frame %.1f ms (%d FPS)   process %.1f ms   draw calls %d
 Physics %.1f ms per step, %d steps this frame
 Machines %.2f ms   soil clumps %.2f ms (%d in flight)   per frame
 Settling (%s, %.2f cm cells): %.2f ms, %d passes, now %d x %d, %d regions, %d cells
 Rain/drying re-check %.2f ms   C# cells copied back %d
-Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)""" % [
+Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)
+Water: %.2f ms, drawing %.2f ms, %d tiles moving of %d, at %d%% speed""" % [
 		1000.0 / maxf(Engine.get_frames_per_second(), 1.0), Engine.get_frames_per_second(),
 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
@@ -120,7 +123,10 @@ Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)""" % [
 		_terrain.stats_settle_ms, _terrain.stats_passes, a.size.x, a.size.y,
 		_terrain._regions.size() + (1 if a.has_area() else 0), _terrain.settling_cells(),
 		_terrain.stats_moisture_ms, _terrain.stats_cells_copied,
-		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(), _terrain.stats_wait]
+		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(), _terrain.stats_wait,
+		water.stats_ms if water else 0.0, water.stats_draw_ms if water else 0.0,
+		water._awake.size() if water else 0, water.wet_tiles().size() if water else 0,
+		roundi(water.stats_rate * 100.0) if water else 0]
 
 
 func _make_label(pos: Vector2, font_size: int) -> Label:
@@ -166,6 +172,7 @@ func _process(delta: float) -> void:
 	var wet := ""
 	if _terrain.moisture > 0.02:
 		wet = "· ground %d%% wet" % roundi(_terrain.moisture * 100.0)
+	wet += _water_text(free)
 	_label.text = "%s   ·   %s   %s %s   FPS %d" % [MODE_NAMES[mode], what,
 			"· settling" if _terrain.is_settling() else "", wet, Engine.get_frames_per_second()]
 	_bar.size.x = 216.0 * clampf(fill / cap, 0.0, 1.0)
@@ -181,6 +188,24 @@ func _process(delta: float) -> void:
 		_help.text = HELP_FREE
 	elif machine:
 		_help.text = machine.help_text() + "\n" + HELP_COMMON
+
+
+## The water the machine is in, and what the pumps are doing.
+func _water_text(free: bool) -> String:
+	var water := _terrain.water
+	if water == null or water.is_dry() and water.pumps.is_empty():
+		return ""
+	var out := ""
+	if not free and machine:
+		var deep := water.submerged(machine.global_position)
+		if deep > 0.05:
+			out += " · in %s of water" % _cm(deep)
+	if not water.pumps.is_empty():
+		var rate := 0.0
+		for p in water.pumps:
+			rate += p.rate
+		out += " · pumping %d L/s" % roundi(rate * 1000.0) if rate > 0.001 else " · pump waiting for water"
+	return out
 
 
 ## "70% clay, 30% topsoil" style summary of a load.
