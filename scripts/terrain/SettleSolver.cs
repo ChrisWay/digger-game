@@ -67,8 +67,8 @@ public partial class SettleSolver : RefCounted
 
     /// <summary>
     /// Runs up to maxPasses passes over active using arrays that cover window.
-    /// Returns [height, loose, looseMat, compaction, tanCell, grass, active, dirty, passes, changed],
-    /// where changed lists the window indices of the cells whose height or
+    /// Returns [height, loose, looseMat, compaction, tanCell, grass, active, dirty, passes, changed,
+    /// layers, layerMat], where changed lists the window indices of the cells whose height or
     /// loose depth moved, so the caller only has to copy those back (copying
     /// every cell of a big dirty rectangle back in GDScript costs far more
     /// than the settling itself). dt is the time each pass covers and clock
@@ -76,13 +76,16 @@ public partial class SettleSolver : RefCounted
     /// </summary>
     public Godot.Collections.Array Run(Rect2I window, Rect2I active, int maxPasses, double dt, int clock,
         float[] height, float[] loose, float[] looseMat, float[] compaction, float[] tanCell, byte[] grass,
-        float[] orig, byte[] sandMask)
+        float[] orig, byte[] sandMask, byte[] layers, float[] layerMat)
     {
+        if (layerMat.Length == 0)  // no layers in this window yet
+            layerMat = new float[layers.Length * SettleCore.Layers * 4];
         var win = new SettleWindow
         {
             Rect = new GridRect(window.Position.X, window.Position.Y, window.Size.X, window.Size.Y),
             Height = height, Loose = loose, LooseMat = looseMat, Compaction = compaction,
             TanCell = tanCell, Grass = grass, Orig = orig, SandMask = sandMask,
+            LayerCount = layers, LayerMat = layerMat,
         };
         var act = new GridRect(active.Position.X, active.Position.Y, active.Size.X, active.Size.Y);
         var before = SettleCore.Snapshot(win);
@@ -95,6 +98,7 @@ public partial class SettleSolver : RefCounted
             new Rect2I(dirty.X, dirty.Z, dirty.W, dirty.H),
             passes,
             changed,
+            layers, layerMat,
         };
     }
 }

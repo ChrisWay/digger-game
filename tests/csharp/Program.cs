@@ -9,8 +9,8 @@ using DiggerGame;
 
 class State
 {
-    public float[] Height, Loose, LooseMat, Compaction, TanCell;
-    public byte[] Grass;
+    public float[] Height, Loose, LooseMat, Compaction, TanCell, LayerMat;
+    public byte[] Grass, LayerCount;
 
     public static State Read(BinaryReader r, int n)
     {
@@ -18,6 +18,7 @@ class State
         {
             Height = Floats(r, n), Loose = Floats(r, n), LooseMat = Floats(r, n * 4),
             Compaction = Floats(r, n), TanCell = Floats(r, n), Grass = r.ReadBytes(n),
+            LayerCount = r.ReadBytes(n), LayerMat = Floats(r, n * SettleCore.Layers * 4),
         };
     }
 
@@ -32,6 +33,7 @@ class State
     {
         Height = (float[])Height.Clone(), Loose = (float[])Loose.Clone(), LooseMat = (float[])LooseMat.Clone(),
         Compaction = (float[])Compaction.Clone(), TanCell = (float[])TanCell.Clone(), Grass = (byte[])Grass.Clone(),
+        LayerCount = (byte[])LayerCount.Clone(), LayerMat = (float[])LayerMat.Clone(),
     };
 }
 
@@ -60,6 +62,43 @@ static class Program
                 MaxDiff(a.TanCell, b.TanCell))));
     }
 
+    /// The most any layer differs by (only those a column has), and how many
+    /// columns don't have the same number of them.
+    static (double, int) CompareLayers(State a, State b)
+    {
+        double d = 0;
+        int odd = 0;
+        for (int i = 0; i < a.LayerCount.Length; i++)
+        {
+            if (a.LayerCount[i] != b.LayerCount[i])
+            {
+                odd++;
+                continue;
+            }
+            for (int q = 0; q < a.LayerCount[i] * 4; q++)
+            {
+                int at = i * SettleCore.Layers * 4 + q;
+                d = Math.Max(d, Math.Abs((double)a.LayerMat[at] - b.LayerMat[at]));
+            }
+        }
+        return (d, odd);
+    }
+
+    static void CheckLayers(State a, State b, double tolerance)
+    {
+        var (d, odd) = CompareLayers(a, b);
+        int most = 0, layered = 0;
+        foreach (byte c in b.LayerCount)
+        {
+            most = Math.Max(most, c);
+            layered += c > 0 ? 1 : 0;
+        }
+        // Whether soil joins a layer or starts one can hang on the last digit, so
+        // now and then a column comes out differently.
+        Check(odd <= layered / 100 && d < tolerance && most == SettleCore.Layers,
+            $"and so do its layers (max difference {d:E1} m, {odd} of {layered} layered columns with another number)");
+    }
+
     static double[] MaterialTotals(State s)
     {
         var t = new double[4];
@@ -74,6 +113,7 @@ static class Program
             Rect = new GridRect(0, 0, p.Cells + 1, p.Cells + 1),
             Height = s.Height, Loose = s.Loose, LooseMat = s.LooseMat, Compaction = s.Compaction,
             TanCell = s.TanCell, Grass = s.Grass, Orig = orig, SandMask = sand,
+            LayerCount = s.LayerCount, LayerMat = s.LayerMat,
         };
     }
 
@@ -91,6 +131,8 @@ static class Program
             win.Height = new float[cnt]; win.Loose = new float[cnt]; win.LooseMat = new float[cnt * 4];
             win.Compaction = new float[cnt]; win.TanCell = new float[cnt]; win.Orig = new float[cnt];
             win.Grass = new byte[cnt]; win.SandMask = new byte[cnt];
+            const int per = SettleCore.Layers * 4;
+            win.LayerCount = new byte[cnt]; win.LayerMat = new float[cnt * per];
             for (int z = 0; z < wr.H; z++)
             {
                 int src = (wr.Z + z) * n + wr.X, dst = z * wr.W;
@@ -102,6 +144,8 @@ static class Program
                 Array.Copy(orig, src, win.Orig, dst, wr.W);
                 Array.Copy(s.Grass, src, win.Grass, dst, wr.W);
                 Array.Copy(sand, src, win.SandMask, dst, wr.W);
+                Array.Copy(s.LayerCount, src, win.LayerCount, dst, wr.W);
+                Array.Copy(s.LayerMat, src * per, win.LayerMat, dst * per, wr.W * per);
             }
             var before = SettleCore.Snapshot(win);
             int got = SettleCore.Run(p, win, ref active, out GridRect dirty, Math.Min(10, passesWanted - done),
@@ -117,6 +161,8 @@ static class Program
                 s.Compaction[i] = win.Compaction[k];
                 s.TanCell[i] = win.TanCell[k];
                 s.Grass[i] = win.Grass[k];
+                s.LayerCount[i] = win.LayerCount[k];
+                Array.Copy(win.LayerMat, k * per, s.LayerMat, i * per, win.LayerCount[k] * 4);
             }
         }
         return done;
@@ -155,10 +201,12 @@ static class Program
         Check(got == midPasses, $"ran {got} passes");
         double d = Compare(s, mid);
         Check(d < 1e-5, $"after {midPasses} passes the ground matches (max difference {d:E1} m)");
+        CheckLayers(s, mid, 1e-5);
         got += SettleCore.Run(p, Whole(p, s, orig, sand), ref active, out _, 100000);
         Check(!active.HasArea, $"came to rest after {got} passes (GDScript: {restPasses})");
         d = Compare(s, rest);
         Check(d < 1e-4, $"at rest the ground matches (max difference {d:E1} m)");
+        CheckLayers(s, rest, 1e-4);
         var t0 = MaterialTotals(before);
         var t1 = MaterialTotals(s);
         double collapsed = 0, drift = 0;
@@ -180,6 +228,7 @@ static class Program
             RunWindowed(p, sl, orig, sand, ref al, 4, 1.0 / 240.0, frame);
         d = Compare(sl, sliding);
         Check(d < 1e-4, $"after {slideFrames} frames the slide matches (max difference {d:E1} m)");
+        CheckLayers(sl, sliding, 1e-4);
         Check(al.HasArea, "and is still going");
 
         Console.WriteLine("windowed, like the game");
@@ -188,6 +237,7 @@ static class Program
         int wpasses = RunWindowed(p, sw, orig, sand, ref aw, 100000);
         d = Compare(sw, s);
         Check(!aw.HasArea && d < 1e-6, $"same result through moving windows ({wpasses} passes, max difference {d:E1} m)");
+        CheckLayers(sw, s, 1e-6);
 
         double worst = 0;
         foreach (int mg in new[] { 2, 8, 64 })

@@ -184,7 +184,13 @@ sitting on **undisturbed** native ground.
   between 0.35 and 1.8 m deep and gravel below 2.2 m. What comes out in the
   bucket depends on where and how deep you dig. The HUD shows the bucket's mix.
 - **Loose material** slides downhill until no slope is steeper than the angle
-  of repose of what it's made of. Mixed piles use a blend.
+  of repose of what it's made of. Mixed soil uses a blend.
+- **Loose material lies in layers**, in the order it was tipped: clay tipped on a
+  sand heap covers the sand, slides over it and is dug off first. The slope
+  depends on the top 10 cm. A column has up to four layers (`LAYERS`). When it needs
+  more, the two that differ least are mixed. A skim under 4 cm (`LAYER_THIN`)
+  mixes with what lands on it. A bucket or truck still mixes what is in it, so a
+  load of two soils makes one layer of the mix.
 - **Slides take time.** Soil that starts to move picks up speed, and what it
   lands on is carried along, so a 1.7 m sand pit caves in over about a second
   and a half while a bucketful settles almost at once. Tune it with

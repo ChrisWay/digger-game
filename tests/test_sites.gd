@@ -6,7 +6,7 @@ extends SceneTree
 ## that can't be used.
 ## Run:  godot --headless --path . -s res://tests/test_sites.gd
 
-const GROUND := ["height", "loose", "loose_mat", "grass", "compaction", "orig", "sand_mask"]
+const GROUND := ["height", "loose", "loose_mat", "layers", "grass", "compaction", "orig", "sand_mask"]
 
 var main: Node
 var t
@@ -58,6 +58,7 @@ func _look() -> Dictionary:
 	var out := {"moisture": t.moisture, "volume": t.soil_volume()}
 	for a: String in GROUND:
 		out[a] = t.get(a).duplicate()
+	out.layer_mat = t.save_state().layer_mat
 	for m in main.machines:
 		out[m.name] = m.save_state()
 	for id: String in ["DumpTruck", "Weather", "JobBoard", "SoilParticles"]:
@@ -71,7 +72,8 @@ func _compare(now: Dictionary, what: String) -> void:
 	for a: String in GROUND:
 		if now[a] != was[a]:
 			check(false, "%s: %s is the same" % [what, a])
-	check(now.height == was.height and now.loose_mat == was.loose_mat, "%s: the ground is the same" % what)
+	check(now.height == was.height and now.loose_mat == was.loose_mat and now.layer_mat == was.layer_mat,
+			"%s: the ground is the same" % what)
 	for id: String in ["MiniDigger", "BackhoeLoader", "BigExcavator", "Roller"]:
 		var a: Dictionary = now[id]
 		var b: Dictionary = was[id]
@@ -213,6 +215,16 @@ func _run() -> void:
 	main.open_site(1)
 	check(sites.open_slot == 1 and t.height == was.height, "a file without newer things opens")
 	check(not _machine("Roller").tipped_over, "and those start as new")
+	check(t.layers == was.layers and t.layers.count(0) < t.layers.size() - 50, "with its soil in layers")
+	var rows: PackedFloat32Array = things.Terrain.layer_mat
+	things.Terrain.layer_mat = rows.slice(4)
+	check(not t.fits(things.Terrain), "but not if some of them are missing")
+	things.Terrain.erase("layers")
+	things.Terrain.erase("layer_mat")
+	sites.save_site(1, sites.info(0), things)
+	main.open_site(1)
+	check(sites.open_slot == 1 and t.loose_mat == was.loose_mat and t.layers.count(0) == t.layers.size(),
+			"so does one from before soil had layers, with it all mixed")
 	var cut := good.slice(0, good.size() / 2)
 	_refuses(cut, "half a file")
 	_refuses(good.slice(0, 9), "a few bytes")
@@ -258,8 +270,8 @@ func _total(look: Dictionary) -> float:
 				mix[k] += l[k]
 	for k in Soil.COUNT:
 		mix[k] += look.DumpTruck.load[k]
-	for k in look.SoilParticles.vol.size():
-		mix[look.SoilParticles.mat[k]] += look.SoilParticles.vol[k]
+	for k in look.SoilParticles.mix.size():
+		mix[k % Soil.COUNT] += look.SoilParticles.mix[k]
 	return out + Soil.in_ground(mix)
 
 
@@ -290,6 +302,7 @@ func _work() -> void:
 		t.dig(Vector3(-20 + k * 0.8, 0, -20), 1.2, 1.5, INF, mix)
 	t.deposit(Vector3(-28, 0, -20), 1.0, Soil.total(mix), mix)
 	t.deposit(Vector3(30, 0, 30), 0.8, 6.0, Soil.pure(Soil.SAND))
+	t.deposit(Vector3(30.6, 0, 30), 0.6, 0.8, Soil.pure(Soil.CLAY))
 	t.press(Vector3(30, 0, 30), 0.8, t.get_height_at(Vector3(30, 0, 30)) - 0.1, Vector3.RIGHT, 0.5, 0.1)
 	t.settle_fully()
 	t.dig(Vector3(-0.5, 0, -8.0), 1.0, 0.8)  # by a peg of the first job
@@ -301,7 +314,8 @@ func _work() -> void:
 	t.moisture = 0.5
 	var truck = main.get_node("DumpTruck")
 	for k in 20:
-		truck.try_catch(truck.global_transform * (truck._body_origin + Vector3(0, 0.02, 0)), 0.05, Soil.CLAY)
+		truck.try_catch(truck.global_transform * (truck._body_origin + Vector3(0, 0.02, 0)),
+				[0.0, 0.05, 0.0, 0.0] as Array[float])
 	truck.loads_delivered = 2
 	var mini = _machine("MiniDigger")
 	mini.teleport(Vector3(-24, 0, -14), 1.0)
@@ -334,5 +348,5 @@ func _work() -> void:
 	await _frames(60)
 	check(big.propped, "(the excavator is up on its bucket, %.1f deg)" % rad_to_deg(big.tip_angle))
 	# Something still falling.
-	main.get_node("SoilParticles").spawn(Vector3(10, 4, -10), Vector3.ZERO, [0.0, 0.02, 0.0, 0.0] as Array[float], 0.5)
+	main.get_node("SoilParticles").spawn(Vector3(10, 4, -10), Vector3.ZERO, [0.01, 0.02, 0.0, 0.0] as Array[float], 0.5)
 	await _frames(3)

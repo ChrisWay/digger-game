@@ -9,6 +9,8 @@ extends Node3D
 ## - Native ground is layered: topsoil over clay, with pockets of sand and
 ##   gravel deeper down (see [method material_at]). What you dig out depends
 ##   on how deep you go.
+## - Loose material lies in layers, in the order it was tipped (see
+##   [member layers]): clay on a sand heap stays on top of the sand.
 ## - Loose material slumps until no slope exceeds its angle of repose, which
 ##   depends on what it's made of (see [Soil]). Sand spreads wide and flat,
 ##   clay spoil stands steeper.
@@ -119,6 +121,14 @@ var loose := PackedFloat32Array()  ## loose material thickness per vertex
 ## [code]loose[i][/code] is always the sum of
 ## [code]loose_mat[i * 4 + m] * (1 + SWELL[m] * (1 - compaction[i]))[/code].
 var loose_mat := PackedFloat32Array()
+## Layers of loose material in each column on top of the lowest one, 0 to
+## [constant LAYERS]. What was tipped last is on top.
+var layers := PackedByteArray()
+## What each of those layers is made of, [(i * LAYERS + k) * 4 + m] with k = 0
+## the lowest of them, measured like [member loose_mat]. That has the whole
+## column, so the lowest layer is what is left of it after all of these. Only
+## the first [code]layers[i][/code] of a column mean anything.
+var layer_mat := PackedFloat32Array()
 var grass := PackedByteArray()     ## 1 = untouched topsoil (drawn green)
 ## How well the loose material in each column has been rolled, 0..1.
 ## Compacted fill stands steeper, doesn't rut, and takes up no more room than
@@ -180,6 +190,19 @@ var _native_owed := 0
 var _pending := {}  ## chunk index -> frame it was first marked dirty
 var _frame := 0
 
+## Layers a column can have on top of its lowest one. When it needs more, the two
+## that differ least are mixed. Keep in step with SettleCore.Layers (C#).
+const LAYERS := 3
+## A layer thinner than this (m) mixes with what lands on it, and soil whose mix
+## differs less than LAYER_SAME (0 same, 1 nothing in common) from the layer it
+## lands on becomes part of it. GUESSES. Keep in step with SettleCore (C#).
+const LAYER_THIN := 0.04
+const LAYER_SAME := 0.15
+## The slope loose soil stands at depends on what is this close to the surface
+## (m, as it was in the ground). Keep in step with SettleCore.SlopeDepth (C#).
+const SLOPE_DEPTH := 0.1
+## A layer this thick (m) hides the one below it.
+const COVER_DEPTH := 0.05
 const LOD_STEPS := [1, 2, 4, 8]
 ## Material that hasn't moved for this many frames starts from rest again.
 const SLIDE_REST_FRAMES := 10
@@ -261,11 +284,7 @@ func surface_material_at(world_pos: Vector3) -> int:
 	var g := _world_to_grid(world_pos)
 	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
 	if loose[i] > 0.03:
-		var best := 0
-		for m in range(1, Soil.COUNT):
-			if loose_mat[i * 4 + m] > loose_mat[i * 4 + best]:
-				best = m
-		return best
+		return Soil.dominant(layer_mix(i, layers[i]))
 	return material_at(i, height[i] - loose[i] - 0.01)
 
 
@@ -297,6 +316,27 @@ func soil_volume() -> float:
 		if loose[i] > 0.0:
 			sum += loose_mat[i * 4] + loose_mat[i * 4 + 1] + loose_mat[i * 4 + 2] + loose_mat[i * 4 + 3] - loose[i]
 	return sum * cell_size * cell_size
+
+
+## What layer [param k] of the loose material in column [param i] is made of, as
+## thicknesses in the ground: 0 is the lowest and [code]layers[i][/code] the one
+## on top.
+func layer_mix(i: int, k: int) -> Array[float]:
+	var out := Soil.empty()
+	if k > 0:
+		var b := (i * LAYERS + k - 1) * 4
+		for m in Soil.COUNT:
+			out[m] = layer_mat[b + m]
+		return out
+	for m in Soil.COUNT:
+		out[m] = loose_mat[i * 4 + m]
+	for j in layers[i]:
+		var b := (i * LAYERS + j) * 4
+		for m in Soil.COUNT:
+			out[m] -= layer_mat[b + m]
+	for m in Soil.COUNT:
+		out[m] = maxf(out[m], 0.0)  # rounding
+	return out
 
 
 ## Surface height at a world position (bilinear). Outside the site it is the
@@ -512,10 +552,22 @@ func carve(world_pos: Vector3, radius: float, target_y: float, max_volume: float
 func _loose_yield(i: int, t: float) -> float:
 	var from_loose := minf(t, loose[i])
 	var out := 0.0
-	if from_loose > 0.0:
-		var f := from_loose / loose[i]
-		for m in Soil.COUNT:
-			out += loose_mat[i * 4 + m] * f * (1.0 + Soil.SWELL[m])
+	if from_loose > 0.0 and compaction[i] <= 0.0:
+		out = from_loose
+	elif from_loose > 0.0:
+		var left := from_loose
+		for k in range(layers[i], -1, -1):
+			var mix := layer_mix(i, k)
+			var thick := 0.0
+			var bulked := 0.0
+			for m in Soil.COUNT:
+				thick += mix[m] * (1.0 + Soil.SWELL[m] * (1.0 - compaction[i]))
+				bulked += mix[m] * (1.0 + Soil.SWELL[m])
+			if thick >= left:
+				out += bulked * left / thick
+				break
+			out += bulked
+			left -= thick
 	var from_solid := t - from_loose
 	if from_solid > 0.0:
 		var m := material_at(i, height[i] - from_loose - from_solid * 0.5)
@@ -523,8 +575,8 @@ func _loose_yield(i: int, t: float) -> float:
 	return out
 
 
-## Takes [param t] metres off the top of column [param i]: loose first (in
-## proportion to its mix), then native ground. Returns Vector2(volume,
+## Takes [param t] metres off the top of column [param i]: loose first, layer by
+## layer, then native ground. Returns Vector2(volume,
 ## native part of it) and adds per-material volumes into [param out_mix], all
 ## as loose soil.
 func _remove(i: int, t: float, out_mix: Array[float]) -> Vector2:
@@ -534,17 +586,17 @@ func _remove(i: int, t: float, out_mix: Array[float]) -> Vector2:
 	var out := 0.0
 	var out_solid := 0.0
 	if from_loose > 0.0:
-		var f := from_loose / loose[i]
+		var taken := Soil.empty()
+		_take_top(i, from_loose, taken)
 		for m in Soil.COUNT:
-			var take := loose_mat[i * 4 + m] * f
-			loose_mat[i * 4 + m] -= take
-			take *= 1.0 + Soil.SWELL[m]
+			var take := taken[m] * (1.0 + Soil.SWELL[m])
 			out += take
 			if track:
 				out_mix[m] += take * cell_area
 		loose[i] -= from_loose
 		if loose[i] <= 1e-6:
 			compaction[i] = 0.0
+			layers[i] = 0
 	var from_solid := t - from_loose
 	if from_solid > 0.0:
 		var top := height[i] - from_loose
@@ -595,19 +647,165 @@ func deposit(world_pos: Vector3, radius: float, volume: float, mix: Array[float]
 	for m in Soil.COUNT:
 		solid[m] = fr[m] / (1.0 + Soil.SWELL[m])
 		spare += solid[m] * Soil.SWELL[m]
+	var landed := Soil.empty()
 	for i in weights:
 		var add: float = h_total * weights[i] / total_w
 		if compaction[i] > 0.0:  # fresh spoil is uncompacted
 			var room := _spare_room(i)
 			compaction[i] *= room / (room + add * spare)
+		for m in Soil.COUNT:
+			landed[m] = add * solid[m]
+		_put_on_top(i, landed)
 		height[i] += add
 		loose[i] += add
-		for m in Soil.COUNT:
-			loose_mat[i * 4 + m] += add * solid[m]
 		grass[i] = 0
 		_update_cell_tan(i)
 	_touch(rect)
 	return volume
+
+
+# Layers of loose material. SettleCore.cs has the same functions; keep the two
+# in step. Amounts are thicknesses in the ground, by material.
+
+## Takes the top [param t] metres of the loose material in column [param i] out
+## of [member loose_mat] and [member layer_mat], and adds what it was to
+## [param out]. The caller lowers [member loose] and [member height].
+func _take_top(i: int, t: float, out: Array[float]) -> void:
+	var i4 := i * 4
+	if t >= loose[i]:
+		for m in Soil.COUNT:
+			out[m] += loose_mat[i4 + m]
+			loose_mat[i4 + m] = 0.0
+		layers[i] = 0
+		return
+	if layers[i] == 0:
+		var f := t / loose[i]
+		for m in Soil.COUNT:
+			var take := loose_mat[i4 + m] * f
+			loose_mat[i4 + m] -= take
+			out[m] += take
+		return
+	var puffed := 1.0 - compaction[i]
+	var left := t
+	while layers[i] > 0:
+		var b := (i * LAYERS + layers[i] - 1) * 4
+		var thick := 0.0
+		for m in Soil.COUNT:
+			thick += layer_mat[b + m] * (1.0 + Soil.SWELL[m] * puffed)
+		var f := 1.0 if thick <= left else left / thick
+		for m in Soil.COUNT:
+			var take := minf(layer_mat[b + m] * f, loose_mat[i4 + m])
+			layer_mat[b + m] -= take
+			loose_mat[i4 + m] -= take
+			out[m] += take
+		if f < 1.0:
+			return
+		left -= thick
+		layers[i] -= 1
+	var rest := 0.0
+	for m in Soil.COUNT:
+		rest += loose_mat[i4 + m] * (1.0 + Soil.SWELL[m] * puffed)
+	if left <= 0.0 or rest <= 0.0:
+		return
+	var g := minf(1.0, left / rest)
+	for m in Soil.COUNT:
+		var take := loose_mat[i4 + m] * g
+		loose_mat[i4 + m] -= take
+		out[m] += take
+
+
+## Lays [param add] on top of the loose material in column [param i]: as part of
+## the layer there if it is much the same soil, or if that is only a thin skim,
+## and otherwise as a layer of its own. The caller raises [member loose] and
+## [member height] afterwards.
+func _put_on_top(i: int, add: Array[float]) -> void:
+	var i4 := i * 4
+	if loose[i] <= 1e-6:
+		layers[i] = 0
+		for m in Soil.COUNT:
+			loose_mat[i4 + m] += add[m]
+		return
+	var n := layers[i]
+	var top := layer_mix(i, n)
+	var thin := top[0] + top[1] + top[2] + top[3] < LAYER_THIN
+	var joins := thin or _differ(top, add) < LAYER_SAME
+	if not joins and n == LAYERS:
+		_mix_closest(i)
+		n -= 1
+	for m in Soil.COUNT:
+		loose_mat[i4 + m] += add[m]
+	if not joins:
+		var b := (i * LAYERS + n) * 4
+		for m in Soil.COUNT:
+			layer_mat[b + m] = add[m]
+		layers[i] = n + 1
+	elif n > 0:
+		var b := (i * LAYERS + n - 1) * 4
+		for m in Soil.COUNT:
+			layer_mat[b + m] += add[m]
+			top[m] += add[m]
+		# It may have become the same as the layer below.
+		if thin and _differ(top, layer_mix(i, n - 1)) < LAYER_SAME:
+			_mix_layers(i, n)
+
+
+## Puts [param amount] of [param material] under the loose material in column
+## [param i], where native ground has broken up.
+func _put_below(i: int, material: int, amount: float) -> void:
+	if loose[i] <= 1e-6:
+		layers[i] = 0
+	else:
+		var low := layer_mix(i, 0)
+		var total := low[0] + low[1] + low[2] + low[3]
+		if total >= LAYER_THIN and 1.0 - low[material] / total >= LAYER_SAME:
+			if layers[i] == LAYERS:
+				_mix_closest(i)
+				low = layer_mix(i, 0)
+			var b := i * LAYERS * 4
+			for q in range(layers[i] * 4 - 1, -1, -1):
+				layer_mat[b + q + 4] = layer_mat[b + q]
+			for m in Soil.COUNT:
+				layer_mat[b + m] = low[m]
+			layers[i] += 1
+	loose_mat[i * 4 + material] += amount
+
+
+## How different two mixes are: 0 the same, 1 nothing in common.
+func _differ(a: Array[float], b: Array[float]) -> float:
+	var ta := a[0] + a[1] + a[2] + a[3]
+	var tb := b[0] + b[1] + b[2] + b[3]
+	if ta <= 0.0 or tb <= 0.0:
+		return 0.0
+	return 0.5 * (absf(a[0] / ta - b[0] / tb) + absf(a[1] / ta - b[1] / tb)
+			+ absf(a[2] / ta - b[2] / tb) + absf(a[3] / ta - b[3] / tb))
+
+
+## Mixes layer [param k] (1 or more) of column [param i] into the one below it.
+func _mix_layers(i: int, k: int) -> void:
+	var b := i * LAYERS * 4
+	if k > 1:
+		for m in Soil.COUNT:
+			layer_mat[b + (k - 2) * 4 + m] += layer_mat[b + (k - 1) * 4 + m]
+	for q in range((k - 1) * 4, (layers[i] - 1) * 4):
+		layer_mat[b + q] = layer_mat[b + q + 4]
+	layers[i] -= 1
+
+
+## Mixes the two neighbouring layers of column [param i] where that changes
+## least: a thin one, or two that are much alike.
+func _mix_closest(i: int) -> void:
+	var best := 1
+	var least := INF
+	var under := layer_mix(i, 0)
+	for k in range(1, layers[i] + 1):
+		var over := layer_mix(i, k)
+		var cost := _differ(under, over) * minf(under[0] + under[1] + under[2] + under[3],
+				over[0] + over[1] + over[2] + over[3])
+		if cost < least:
+			least = cost
+			best = k
+		under = over
+	_mix_layers(i, best)
 
 
 ## Total volume of each material dug or tipped on the map, as loose soil (for
@@ -630,11 +828,27 @@ func _update_cell_tan(i: int) -> void:
 	var t := 0.0
 	var acc := 0.0
 	var acc_s := 0.0
-	for m in Soil.COUNT:
-		var v := loose_mat[i * 4 + m]
-		t += v
-		acc += _tan_loose[m] * v
-		acc_s += _tan_solid[m] * v
+	if layers[i] == 0:
+		for m in Soil.COUNT:
+			var v := loose_mat[i * 4 + m]
+			t += v
+			acc += _tan_loose[m] * v
+			acc_s += _tan_solid[m] * v
+	else:
+		# What is near the surface, where it slides.
+		for k in range(layers[i], -1, -1):
+			var mix := layer_mix(i, k)
+			var thick := mix[0] + mix[1] + mix[2] + mix[3]
+			if thick <= 0.0:
+				continue
+			var f := minf(1.0, (SLOPE_DEPTH - t) / thick)
+			for m in Soil.COUNT:
+				var v := mix[m] * f
+				acc += _tan_loose[m] * v
+				acc_s += _tan_solid[m] * v
+			t += thick * f
+			if f < 1.0:
+				break
 	if t <= 0.0:
 		_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
 		return
@@ -726,7 +940,8 @@ func reset_terrain() -> void:
 ## with everything at rest.
 func save_ground() -> void:
 	_saved = {"height": height.duplicate(), "loose": loose.duplicate(), "loose_mat": loose_mat.duplicate(),
-			"grass": grass.duplicate(), "compaction": compaction.duplicate(), "tan": _tan_cell.duplicate(),
+			"layers": layers.duplicate(), "layer_mat": layer_mat.duplicate(), "grass": grass.duplicate(),
+			"compaction": compaction.duplicate(), "tan": _tan_cell.duplicate(),
 			"orig": orig.duplicate(), "sand_mask": sand_mask.duplicate(),
 			"disturbed": _disturbed, "moisture": _applied_moisture}
 	_changed.clear()
@@ -748,6 +963,11 @@ func _set_ground(g: Dictionary) -> void:
 	height = g.height.duplicate()
 	loose = g.loose.duplicate()
 	loose_mat = g.loose_mat.duplicate()
+	if g.has("layers"):
+		layers = g.layers.duplicate()
+		layer_mat = g.layer_mat.duplicate()
+	else:  # saved before there were layers: it is all mixed
+		layers.fill(0)
 	grass = g.grass.duplicate()
 	compaction = g.compaction.duplicate()
 	_tan_cell = g.tan.duplicate()
@@ -767,12 +987,31 @@ func _set_ground(g: Dictionary) -> void:
 
 
 ## The ground as it is now, slides and all, to keep in a file. Quick: the big
-## arrays are only copied once the ground next changes.
+## arrays are only copied once the ground next changes. The biggest by far,
+## [member layer_mat], would take too long even so: only the rows that have
+## layers in them are kept.
 func save_state() -> Dictionary:
 	return {"cells": cells, "cell_size": cell_size, "height": height.duplicate(), "loose": loose.duplicate(),
-			"loose_mat": loose_mat.duplicate(), "grass": grass.duplicate(), "compaction": compaction.duplicate(),
+			"loose_mat": loose_mat.duplicate(), "layers": layers.duplicate(), "layer_mat": _layered_rows(),
+			"grass": grass.duplicate(), "compaction": compaction.duplicate(),
 			"tan": _tan_cell.duplicate(), "orig": orig.duplicate(), "sand_mask": sand_mask.duplicate(),
 			"disturbed": _disturbed, "moisture": moisture}
+
+
+## The rows of [member layer_mat] with any layers in them, one after the other.
+func _layered_rows() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var w := verts_per_side * LAYERS * 4
+	for z in verts_per_side:
+		if _has_layers(layers, z):
+			out.append_array(layer_mat.slice(z * w, (z + 1) * w))
+	return out
+
+
+## True if any column in row [param z] of [param counts] (like [member layers])
+## has more than one layer.
+func _has_layers(counts: PackedByteArray, z: int) -> bool:
+	return counts.slice(z * verts_per_side, (z + 1) * verts_per_side).count(0) < verts_per_side
 
 
 ## True if [param state] from [method save_state] fits this grid.
@@ -782,6 +1021,15 @@ func fits(state: Dictionary) -> bool:
 	for a: String in ["height", "loose", "loose_mat", "grass", "compaction", "tan", "orig", "sand_mask"]:
 		var now: Variant = get("_tan_cell" if a == "tan" else a)
 		if typeof(state.get(a)) != typeof(now) or state[a].size() != now.size():
+			return false
+	if state.has("layers") or state.has("layer_mat"):
+		if not state.get("layers") is PackedByteArray or not state.get("layer_mat") is PackedFloat32Array \
+				or state.layers.size() != layers.size():
+			return false
+		var rows := 0
+		for z in verts_per_side:
+			rows += 1 if _has_layers(state.layers, z) else 0
+		if state.layer_mat.size() != rows * verts_per_side * LAYERS * 4:
 			return false
 	return state.get("disturbed") is Rect2i and state.get("moisture") is float
 
@@ -793,6 +1041,22 @@ func load_state(state: Dictionary) -> void:
 		moisture = 0.0
 		restore_ground()
 		return
+	if state.has("layers"):
+		# Put the rows back in their places.
+		state = state.duplicate()
+		var w := verts_per_side * LAYERS * 4
+		var none := PackedFloat32Array()
+		none.resize(w)
+		var rows: PackedFloat32Array = state.layer_mat
+		var from := 0
+		var all := PackedFloat32Array()
+		for z in verts_per_side:
+			if _has_layers(state.layers, z):
+				all.append_array(rows.slice(from, from + w))
+				from += w
+			else:
+				all.append_array(none)
+		state.layer_mat = all
 	_set_ground(state)
 	_mark_changed()
 	_applied_moisture = state.moisture
@@ -807,6 +1071,7 @@ func load_state(state: Dictionary) -> void:
 func _mark_changed() -> void:
 	var n := verts_per_side
 	var now := [[height, _saved.height, 1], [loose, _saved.loose, 1], [loose_mat, _saved.loose_mat, 4],
+			[layers, _saved.layers, 1], [layer_mat, _saved.layer_mat, LAYERS * 4],
 			[compaction, _saved.compaction, 1], [grass, _saved.grass, 1], [orig, _saved.orig, 1],
 			[sand_mask, _saved.sand_mask, 1]]
 	for z in n:
@@ -960,6 +1225,7 @@ func _settle_step(dt: float = 0.0, accel_dt: float = 0.0) -> void:
 	var flux := slide_layer / cell_size * dt
 	var clock := _slide_clock
 	var limit := INF
+	var sliding := Soil.empty()
 	for z in range(rect.position.y, rect.end.y):
 		var last_row := z >= cells
 		for x in range(rect.position.x, rect.end.x):
@@ -1009,9 +1275,9 @@ func _settle_step(dt: float = 0.0, accel_dt: float = 0.0) -> void:
 							if compaction[hi] > 0.0:
 								var room := _spare_room(hi)
 								compaction[hi] *= room / (room + c * gain)
+							_put_below(hi, mat, c)
 							loose[hi] += c * (1.0 + gain)
 							height[hi] += c * gain
-							loose_mat[hi * 4 + mat] += c
 							grass[hi] = 0
 							_update_cell_tan(hi)
 							diff = height[hi] - height[lo]
@@ -1022,23 +1288,26 @@ func _settle_step(dt: float = 0.0, accel_dt: float = 0.0) -> void:
 					if m > 0.0:
 						moved = maxf(moved, m)
 						m = minf(m, limit)
-						var f := m / loose[hi]
+						var layered := layers[hi] > 0
+						sliding.fill(0.0)
+						_take_top(hi, m, sliding)
 						# Whatever packing it had is lost on the way down.
 						var gain := 0.0
 						var room := 0.0
 						var spare := 0.0
 						for q in Soil.COUNT:
-							var mv := loose_mat[hi * 4 + q] * f
+							var mv := sliding[q]
 							var sw := Soil.SWELL[q]
 							room += loose_mat[lo * 4 + q] * sw
 							spare += mv * sw
 							gain += mv * (1.0 + sw)
-							loose_mat[hi * 4 + q] -= mv
-							loose_mat[lo * 4 + q] += mv
+						_put_on_top(lo, sliding)
 						if compaction[lo] > 0.0:
 							compaction[lo] *= room / (room + spare)
 						height[hi] -= m
 						loose[hi] -= m
+						if layered:  # something else may be on top now
+							_update_cell_tan(hi)
 						height[lo] += gain
 						loose[lo] += gain
 						grass[lo] = 0
@@ -1076,6 +1345,8 @@ func _settle_native(max_passes: int, dt: float = 0.0) -> int:
 	var h_w := PackedFloat32Array()
 	var l_w := PackedFloat32Array()
 	var m_w := PackedFloat32Array()
+	var n_w := PackedByteArray()
+	var y_w := PackedFloat32Array()
 	var c_w := PackedFloat32Array()
 	var t_w := PackedFloat32Array()
 	var g_w := PackedByteArray()
@@ -1087,12 +1358,18 @@ func _settle_native(max_passes: int, dt: float = 0.0) -> int:
 		h_w.append_array(height.slice(a, b))
 		l_w.append_array(loose.slice(a, b))
 		m_w.append_array(loose_mat.slice(a * 4, b * 4))
+		n_w.append_array(layers.slice(a, b))
 		c_w.append_array(compaction.slice(a, b))
 		t_w.append_array(_tan_cell.slice(a, b))
 		g_w.append_array(grass.slice(a, b))
 		o_w.append_array(orig.slice(a, b))
 		s_w.append_array(sand_mask.slice(a, b))
-	var r: Array = _solver.Run(win, _active, max_passes, dt, _slide_clock, h_w, l_w, m_w, c_w, t_w, g_w, o_w, s_w)
+	if n_w.count(0) < n_w.size():  # else it is all zeros, and big
+		for z in range(win.position.y, win.end.y):
+			var a := (z * n + win.position.x) * LAYERS * 4
+			y_w.append_array(layer_mat.slice(a, a + w * LAYERS * 4))
+	var r: Array = _solver.Run(win, _active, max_passes, dt, _slide_clock, h_w, l_w, m_w, c_w, t_w, g_w, o_w, s_w,
+			n_w, y_w)
 	var dirty: Rect2i = r[7]
 	if dirty.has_area():
 		h_w = r[0]
@@ -1101,42 +1378,31 @@ func _settle_native(max_passes: int, dt: float = 0.0) -> int:
 		c_w = r[3]
 		t_w = r[4]
 		g_w = r[5]
-		if r.size() > 9:
-			# Only the cells that actually changed: copying a whole big dirty
-			# rectangle back cell by cell costs more than the settling.
-			var changed: PackedInt32Array = r[9]
-			var wx := win.position.x
-			var wz := win.position.y
-			for wi in changed:
-				var i := (wz + wi / w) * n + wx + wi % w
-				height[i] = h_w[wi]
-				loose[i] = l_w[wi]
-				compaction[i] = c_w[wi]
-				_tan_cell[i] = t_w[wi]
-				grass[i] = g_w[wi]
-				var i4 := i * 4
-				var w4 := wi * 4
-				loose_mat[i4] = m_w[w4]
-				loose_mat[i4 + 1] = m_w[w4 + 1]
-				loose_mat[i4 + 2] = m_w[w4 + 2]
-				loose_mat[i4 + 3] = m_w[w4 + 3]
-			stats_cells_copied = changed.size()
-			_mark_dirty(dirty)
-			_active = r[6]
-			return r[8]
-		for z in range(dirty.position.y, dirty.end.y):
-			var wi := (z - win.position.y) * w + (dirty.position.x - win.position.x)
-			var i := z * n + dirty.position.x
-			for x in dirty.size.x:
-				height[i] = h_w[wi]
-				loose[i] = l_w[wi]
-				compaction[i] = c_w[wi]
-				_tan_cell[i] = t_w[wi]
-				grass[i] = g_w[wi]
-				for q in 4:
-					loose_mat[i * 4 + q] = m_w[wi * 4 + q]
-				i += 1
-				wi += 1
+		n_w = r[10]
+		y_w = r[11]
+		# Only the cells that actually changed: copying a whole big dirty
+		# rectangle back cell by cell costs more than the settling.
+		var changed: PackedInt32Array = r[9]
+		var wx := win.position.x
+		var wz := win.position.y
+		for wi in changed:
+			var i := (wz + wi / w) * n + wx + wi % w
+			height[i] = h_w[wi]
+			loose[i] = l_w[wi]
+			compaction[i] = c_w[wi]
+			_tan_cell[i] = t_w[wi]
+			grass[i] = g_w[wi]
+			var i4 := i * 4
+			var w4 := wi * 4
+			loose_mat[i4] = m_w[w4]
+			loose_mat[i4 + 1] = m_w[w4 + 1]
+			loose_mat[i4 + 2] = m_w[w4 + 2]
+			loose_mat[i4 + 3] = m_w[w4 + 3]
+			var count := n_w[wi]
+			layers[i] = count
+			for q in count * 4:
+				layer_mat[i4 * LAYERS + q] = y_w[w4 * LAYERS + q]
+		stats_cells_copied = changed.size()
 		_mark_dirty(dirty)
 	_active = r[6]
 	return r[8]
@@ -1287,6 +1553,10 @@ func _generate_initial() -> void:
 	loose.resize(n * n)
 	loose_mat.resize(n * n * 4)
 	loose_mat.fill(0.0)
+	layers.resize(n * n)
+	layers.fill(0)
+	layer_mat.resize(n * n * LAYERS * 4)
+	layer_mat.fill(0.0)
 	grass.resize(n * n)
 	compaction.resize(n * n)
 	compaction.fill(0.0)
@@ -1562,21 +1832,38 @@ func _build_chunk(cx: int, cz: int) -> void:
 				var free := 0.0
 				var l := loose[i]
 				if l > 1e-4:
-					var lc := Color(0, 0, 0)
-					var lt := 0.0
-					var lump_sum := 0.0
-					for m in Soil.COUNT:
-						var q := loose_mat[i * 4 + m]
-						if q > 0.0:  # mostly there is only one or two
-							lc += Soil.COLOR_LOOSE[m] * q
-							lt += q
-							lump_sum += Soil.LUMPS[m] * q
-					lc /= maxf(lt, 1e-9)
-					lc = lc.darkened(compaction[i] * 0.18)
-					var over := clampf(l / 0.06, 0.0, 1.0)
-					col = col.lerp(lc, over)
-					lump = lerpf(lump, lump_sum / maxf(lt, 1e-9), over)
-					free = over * (1.0 - compaction[i])
+					# From the lowest layer that shows up to the one on top.
+					var first := layers[i]
+					var hidden := first > 0
+					while hidden and first > 0:
+						var b := (i * LAYERS + first - 1) * 4
+						hidden = layer_mat[b] + layer_mat[b + 1] + layer_mat[b + 2] + layer_mat[b + 3] < COVER_DEPTH
+						if hidden:
+							first -= 1
+					for j in range(first, layers[i] + 1):
+						var lc := Color(0, 0, 0)
+						var lt := 0.0
+						var lump_sum := 0.0
+						var at := i * 4
+						var mats := loose_mat
+						if j > 0:
+							at = (i * LAYERS + j - 1) * 4
+							mats = layer_mat
+						elif layers[i] > 0:
+							at = 0
+							mats = PackedFloat32Array(layer_mix(i, 0))
+						for m in Soil.COUNT:
+							var q := mats[at + m]
+							if q > 0.0:  # mostly there is only one or two
+								lc += Soil.COLOR_LOOSE[m] * q
+								lt += q
+								lump_sum += Soil.LUMPS[m] * q
+						lc /= maxf(lt, 1e-9)
+						lc = lc.darkened(compaction[i] * 0.18)
+						var over := clampf(lt / COVER_DEPTH, 0.0, 1.0)
+						col = col.lerp(lc, over)
+						lump = lerpf(lump, lump_sum / maxf(lt, 1e-9), over)
+					free = clampf(l / 0.06, 0.0, 1.0) * (1.0 - compaction[i])
 					spoil = true
 				col.a = 0.0
 				texture[k] = Vector2(lump, free)
