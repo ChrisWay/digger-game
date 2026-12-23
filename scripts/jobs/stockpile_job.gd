@@ -13,9 +13,12 @@ var _cells := PackedInt32Array()
 var _have := 0.0
 
 
+func _survey() -> void:
+	_cells = _cells_in_circle(global_position, bay_radius)
+
+
 func start() -> void:
 	super()
-	_cells = _cells_in_circle(global_position, bay_radius)
 	terrain.deposit(global_position + heap_offset, 0.8, volume * 1.1, Soil.pure(material))
 	terrain.settle_fully()
 

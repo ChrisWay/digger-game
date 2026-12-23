@@ -11,9 +11,12 @@ extends Job
 var _cells := PackedInt32Array()
 
 
+func _survey() -> void:
+	_cells = _cells_in_rect(global_position, size)
+
+
 func start() -> void:
 	super()
-	_cells = _cells_in_rect(global_position, size)
 	# Tip the fill in a grid of small loads, then let it slump flat-ish.
 	var step := 1.0
 	var nx := ceili(size.x / step)

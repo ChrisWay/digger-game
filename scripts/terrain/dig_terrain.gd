@@ -709,6 +709,7 @@ func reset_terrain() -> void:
 func save_ground() -> void:
 	_saved = {"height": height.duplicate(), "loose": loose.duplicate(), "loose_mat": loose_mat.duplicate(),
 			"grass": grass.duplicate(), "compaction": compaction.duplicate(), "tan": _tan_cell.duplicate(),
+			"orig": orig.duplicate(), "sand_mask": sand_mask.duplicate(),
 			"disturbed": _disturbed, "moisture": _applied_moisture}
 	_changed.clear()
 
@@ -716,26 +717,90 @@ func save_ground() -> void:
 ## Puts the ground back as it was at [method save_ground]. Much quicker than
 ## generating it again, and only rebuilds the chunks that have changed.
 func restore_ground() -> void:
-	height = _saved.height.duplicate()
-	loose = _saved.loose.duplicate()
-	loose_mat = _saved.loose_mat.duplicate()
-	grass = _saved.grass.duplicate()
-	compaction = _saved.compaction.duplicate()
-	_tan_cell = _saved.tan.duplicate()
+	_set_ground(_saved)
+	if _applied_moisture != _saved.moisture:
+		_apply_moisture()  # it's wetter or drier now: check the slopes again
+	_flush_dirty()
+
+
+## Swaps in the ground described by [param g] (see [method save_ground]), at
+## rest, and queues the chunks that looked different at the last
+## [method save_ground].
+func _set_ground(g: Dictionary) -> void:
+	height = g.height.duplicate()
+	loose = g.loose.duplicate()
+	loose_mat = g.loose_mat.duplicate()
+	grass = g.grass.duplicate()
+	compaction = g.compaction.duplicate()
+	_tan_cell = g.tan.duplicate()
+	orig = g.orig.duplicate()
+	sand_mask = g.sand_mask.duplicate()
 	if not _solver:
 		_slide_stamp.fill(-SLIDE_REST_FRAMES - 1)
 	_active = Rect2i()
 	_regions.clear()
-	_disturbed = _saved.disturbed
+	_disturbed = g.disturbed
 	_moist_sweep = Rect2i()
 	_moist_again = false
-	if _applied_moisture != _saved.moisture:
-		_apply_moisture()  # it's wetter or drier now: check the slopes again
 	for c: int in _changed:
 		if not _pending.has(c):
 			_pending[c] = _frame
 	_changed.clear()
+
+
+## The ground as it is now, slides and all, to keep in a file. Quick: the big
+## arrays are only copied once the ground next changes.
+func save_state() -> Dictionary:
+	return {"cells": cells, "cell_size": cell_size, "height": height.duplicate(), "loose": loose.duplicate(),
+			"loose_mat": loose_mat.duplicate(), "grass": grass.duplicate(), "compaction": compaction.duplicate(),
+			"tan": _tan_cell.duplicate(), "orig": orig.duplicate(), "sand_mask": sand_mask.duplicate(),
+			"disturbed": _disturbed, "moisture": moisture}
+
+
+## True if [param state] from [method save_state] fits this grid.
+func fits(state: Dictionary) -> bool:
+	if state.get("cells") != cells or not is_equal_approx(state.get("cell_size", 0.0), cell_size):
+		return false
+	for a: String in ["height", "loose", "loose_mat", "grass", "compaction", "tan", "orig", "sand_mask"]:
+		var now: Variant = get("_tan_cell" if a == "tan" else a)
+		if typeof(state.get(a)) != typeof(now) or state[a].size() != now.size():
+			return false
+	return state.get("disturbed") is Rect2i and state.get("moisture") is float
+
+
+## Puts back ground from [method save_state]; it has to [method fits]. With an
+## empty [param state] the ground goes back to [method save_ground], dry.
+func load_state(state: Dictionary) -> void:
+	if state.is_empty():
+		moisture = 0.0
+		restore_ground()
+		return
+	_set_ground(state)
+	_mark_changed()
+	_applied_moisture = state.moisture
+	moisture = state.moisture
+	# Checks every slope that has been worked, a few rows a frame: soil that
+	# was still sliding carries on.
+	_apply_moisture()
 	_flush_dirty()
+
+
+## Queues the chunks where the ground isn't as it was at [method save_ground].
+func _mark_changed() -> void:
+	var n := verts_per_side
+	var now := [[height, _saved.height, 1], [loose, _saved.loose, 1], [loose_mat, _saved.loose_mat, 4],
+			[compaction, _saved.compaction, 1], [grass, _saved.grass, 1], [orig, _saved.orig, 1],
+			[sand_mask, _saved.sand_mask, 1]]
+	for z in n:
+		for a: Array in now:
+			var w: int = a[2]
+			if a[0].slice(z * n * w, (z + 1) * n * w) == a[1].slice(z * n * w, (z + 1) * n * w):
+				continue
+			for x in range(0, cells, chunk_cells):
+				var from := (z * n + x) * w
+				var to := from + (chunk_cells + 1) * w
+				if a[0].slice(from, to) != a[1].slice(from, to):
+					_mark_dirty(Rect2i(x, z, chunk_cells + 1, 1))
 
 
 # --------------------------------------------------------------------------

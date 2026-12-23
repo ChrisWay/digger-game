@@ -62,6 +62,17 @@ func set_mode(m: Mode) -> void:
 	_apply()
 
 
+## Which way the camera looks and from how far.
+func save_state() -> Dictionary:
+	return {"yaw": yaw_deg, "pitch": pitch_deg, "distance": distance}
+
+
+func load_state(state: Dictionary) -> void:
+	yaw_deg = state.get("yaw", yaw_deg)
+	pitch_deg = state.get("pitch", pitch_deg)
+	distance = state.get("distance", distance)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE):
 		if mode == Mode.CAB:

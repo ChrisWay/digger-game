@@ -297,6 +297,18 @@ func empty() -> void:
 	load_mix = Soil.empty()
 
 
+## Puts [param mix] (loose volumes, see [member load_mix]) in the bucket.
+func set_load(mix: Array) -> void:
+	load_mix.assign(mix)
+	fill = Soil.total(load_mix)
+
+
+## Call after putting the bucket somewhere else, so that isn't taken for one
+## very fast scoop.
+func forget_motion() -> void:
+	_has_prev = false
+
+
 ## Mass of the load in tonnes.
 func mass_t() -> float:
 	var t := 0.0

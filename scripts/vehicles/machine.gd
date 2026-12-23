@@ -63,6 +63,7 @@ var _linkages: Array[BucketLinkage] = []
 ## Shared materials, by name (see [method Rig.materials]).
 var _mats := {}
 var _start_pose := {}
+var _start_xform := Transform3D()
 ## Driven with a throttle and steering rather than a pair of tracks.
 var wheeled := false
 ## Ground contact footprint used by [method _follow_ground].
@@ -187,10 +188,17 @@ func status_text() -> String:
 	return ""
 
 
+## Every bucket the machine has.
+func buckets() -> Array[BucketSoil]:
+	var out: Array[BucketSoil] = []
+	if primary_bucket():
+		out.append(primary_bucket())
+	return out
+
+
 ## Empties every bucket (used by the site reset).
 func empty_buckets() -> void:
-	var b := primary_bucket()
-	if b:
+	for b in buckets():
 		b.empty()
 
 
@@ -869,6 +877,8 @@ func teleport(pos: Vector3, yaw_rad: float) -> void:
 	_yaw = yaw_rad
 	_follow_ground(1.0)
 	_reset_motion()
+	for b in buckets():
+		b.forget_motion()
 
 
 ## Names of the properties that make up the machine's pose and settings, for
@@ -877,15 +887,66 @@ func _pose_names() -> Array[StringName]:
 	return []
 
 
-## Notes the joint angles now, for [method reset_pose] to go back to.
+## Notes where the machine is and its joint angles now, for [method reset] to
+## go back to.
 func remember_pose() -> void:
+	_start_xform = global_transform
 	for n in _pose_names():
 		_start_pose[n] = get(n)
 
 
-func reset_pose() -> void:
+## Puts the machine back where it started, empty.
+func reset() -> void:
+	empty_buckets()
 	for n in _start_pose:
 		set(n, _start_pose[n])
+	teleport(_start_xform.origin, _start_xform.basis.get_euler().y)
+
+
+## Where the machine is, how it is posed and what it carries, to keep in a file.
+func save_state() -> Dictionary:
+	var pose := {}
+	for n in _pose_names():
+		pose[String(n)] = get(n)
+	var loads := []
+	for b in buckets():
+		loads.append(b.load_mix.duplicate())
+	var out := {"pos": _ground_xform.origin, "yaw": _yaw, "pose": pose, "loads": loads}
+	if tip_angle > 0.0:
+		out.tip = {"angle": tip_angle, "over": tipped_over, "propped": propped,
+				"at": _tip_e, "axis": _tip_a, "out": _tip_n, "sign": _tip_sign}
+	return out
+
+
+## Puts the machine back as it was at [method save_state], or where it started
+## if [param state] is empty. Load the ground first.
+func load_state(state: Dictionary) -> void:
+	reset()
+	if state.is_empty():
+		return
+	for n in _pose_names():
+		if state.pose.has(String(n)):
+			set(n, state.pose[String(n)])
+	var all := buckets()
+	for k in mini(all.size(), state.loads.size()):
+		all[k].set_load(state.loads[k])
+	teleport(state.pos, state.yaw)
+	_pose_arm()
+	if state.has("tip"):
+		var tip: Dictionary = state.tip
+		tip_angle = tip.angle
+		tipped_over = tip.over
+		_tip_e = tip.at
+		_tip_a = tip.axis
+		_tip_n = tip.out
+		_tip_sign = tip.sign
+		# Still holding itself up on its bucket.
+		propped = tip.propped
+		_tool = primary_bucket()
+		_tool_node = primary_bucket_node()
+		_apply_tilt()
+		_tilt_xform = global_transform
+		_shown_xform = global_transform
 
 
 ## The machine's controls as joysticks and levers, for the control diagram:
