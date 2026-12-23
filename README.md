@@ -5,7 +5,7 @@ and reshaping realistic, deformable ground: dig holes and trenches, build piles
 of dirt and sand, and watch the material slump the way real spoil does.
 
 Built with **Godot 4** (GDScript). The project targets Godot 4.3 or newer and
-has been checked on 4.3; newer 4.x versions will offer to upgrade the project
+has been checked on 4.3 and 4.8; newer 4.x versions will offer to upgrade the project
 file when you open it.
 
 ## Status
@@ -83,7 +83,35 @@ over-dug (on the pad, red means it needs filling). While your bucket is over
 the job, a panel at the bottom of the screen shows how far its cutting edge,
 and the ground under it, are from the level, like a machine-control display.
 
-## Running
+## Playing on Windows
+
+You don't need Godot to play. GitHub builds a Windows version of every pull
+request and every change to `main`:
+
+1. Open [the latest builds](https://github.com/ChrisWay/digger-game/actions/workflows/windows-build.yml?query=branch%3Amain)
+   (sign in to GitHub first) and pick the newest one with a green tick.
+2. Download **DiggerGame-windows** at the bottom of its page.
+3. Extract the whole zip and run `DiggerGame.exe`. It needs the
+   `data_DiggerGame_windows_x86_64` folder beside it.
+
+The game isn't signed, so Windows may say it "protected your PC" the first time.
+Choose **More info**, then **Run anyway**. It needs 64-bit Windows and a graphics
+card with Vulkan or Direct3D 12.
+
+Builds are deleted after 90 days. To publish one for good, push a version tag. It
+appears under [Releases](https://github.com/ChrisWay/digger-game/releases), where
+anyone can download it without signing in:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The build is described in `.github/workflows/windows-build.yml` and uses the **Windows**
+preset in `export_presets.cfg`. When you move to a newer Godot, change
+`GODOT_VERSION` in the first and the `Godot.NET.Sdk` version in `DiggerGame.csproj`.
+
+## Running from source
 
 1. Install Godot 4.3+ from https://godotengine.org/download. The standard build
    works. The .NET build adds a faster settling solver and finer ground (see
@@ -228,7 +256,7 @@ frame rate. The starting landscape is also generated
 in C#. On the standard build none of this is loaded, and everything runs in
 GDScript at 12.5 cm.
 
-To use it, open the project in Godot .NET (with the .NET 8 SDK installed) and
+To use it, open the project in Godot .NET 4.8 (with the .NET 10 SDK installed) and
 press Run. Godot builds `DiggerGame.csproj` the first time. To switch the finer
 cells off, untick **Fine Cells** on the `Terrain` node.
 

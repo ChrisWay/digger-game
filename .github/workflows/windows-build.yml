@@ -1,0 +1,124 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The .NET build of Godot, so the game gets the fast C# settling solver.
+  # Keep in step with Godot.NET.Sdk in DiggerGame.csproj.
+  GODOT_VERSION: 4.8-stable
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore Godot
+        id: godot
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-mono-windows-x86_64
+
+      - name: Download Godot
+        if: steps.godot.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION"
+          editor="Godot_v${GODOT_VERSION}_mono_linux_x86_64.zip"
+          templates="Godot_v${GODOT_VERSION}_mono_export_templates.tpz"
+          mkdir -p "$RUNNER_TEMP/download" ~/godot
+          cd "$RUNNER_TEMP/download"
+          for file in SHA512-SUMS.txt "$editor" "$templates"; do
+            curl -fsSL --retry 3 -O "$base/$file"
+          done
+          grep -F -e "$editor" -e "$templates" SHA512-SUMS.txt | sha512sum -c --strict
+          unzip -q "$editor" -d ~/godot
+          # The templates cover every platform (1.2 GB). Keep the one we use.
+          target=~/.local/share/godot/export_templates/"${GODOT_VERSION/-/.}.mono"
+          mkdir -p "$target"
+          unzip -q -j "$templates" templates/version.txt templates/windows_release_x86_64.exe -d "$target"
+          rm "$editor" "$templates"
+
+      - name: Export the game
+        run: |
+          godot=$(echo ~/godot/*/Godot_v*_mono_linux.x86_64)
+          mkdir -p build/windows
+          "$godot" --headless --path . --import
+          "$godot" --headless --path . --export-release Windows build/windows/DiggerGame.exe
+          # Godot can report success after a failed export, so check the files.
+          test -s build/windows/DiggerGame.exe
+          test -s build/windows/data_DiggerGame_windows_x86_64/DiggerGame.dll
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DiggerGame-windows
+          path: build/windows
+          if-no-files-found: error
+
+  start:
+    name: Start it on Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: DiggerGame-windows
+          path: game
+
+      - name: Start the game and run 600 frames
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP\game.log"
+          $game = Start-Process game\DiggerGame.exe -PassThru -ArgumentList "--headless", "--quit-after", "600", "--log-file", $log
+          $null = $game.Handle  # Without this, ExitCode is empty.
+          $finished = $game.WaitForExit(180000)
+          if (Test-Path $log) { Get-Content $log }
+          if (-not $finished) { $game.Kill(); throw "The game was still running after 3 minutes." }
+          if ($game.ExitCode -ne 0) { throw "The game exited with code $($game.ExitCode)." }
+          if (-not (Select-String -Path $log -SimpleMatch "Ground settling: C#" -Quiet)) { throw "The C# solver didn't load." }
+          if (Select-String -Path $log -Pattern "SCRIPT ERROR|Parse Error" -Quiet) { throw "The game logged script errors." }
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: start
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: DiggerGame-windows
+          path: DiggerGame
+
+      - name: Zip it and create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="DiggerGame-$GITHUB_REF_NAME-windows.zip"
+          zip -qr "$zip" DiggerGame
+          gh release create "$GITHUB_REF_NAME" "$zip" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Digger Game $GITHUB_REF_NAME" --generate-notes

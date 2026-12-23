@@ -190,6 +190,7 @@ func _ready() -> void:
 	assert(cells % chunk_cells == 0, "chunk_cells must divide cells")
 	assert(chunk_cells % 8 == 0, "chunk_cells must be a multiple of 8 (detail levels)")
 	_solver = _make_solver()
+	print("Ground settling: %s" % ("C#" if _solver else "GDScript"))
 	if _solver and fine_cells:
 		cells *= 2
 		cell_size *= 0.5

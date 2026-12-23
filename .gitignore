@@ -1,7 +1,6 @@
 # Godot 4
 .godot/
 *.translation
-export_presets.cfg
 /android/
 # OS / editor
 .DS_Store
@@ -12,3 +11,6 @@ Thumbs.db
 .mono/
 bin/
 obj/
+
+# Exported builds
+build/
