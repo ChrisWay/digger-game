@@ -628,22 +628,23 @@ func _build_blade() -> void:
 	_blade.position = Vector3(0.0, blade_height, -track_length * 0.5 - 0.22)
 	_undercarriage.add_child(_blade)
 	_solid(_blade, Vector3(blade_width, 0.32, 0.1), Vector3(0.0, 0.16, 0.0))
-	# Hollow-faced mouldboard with a bolted-on cutting edge.
+	# Hollow-faced mouldboard with a bolted-on cutting edge between its end
+	# plates.
 	var face := Rig.bend(Vector2(-0.045, 0.03), Vector2(0.05, 0.14), Vector2(-0.035, 0.32), 8)
 	var back := PackedVector2Array()
 	for p in face:
 		back.append(p + Vector2(0.022, 0.0))
 	Rig.add(_blade, Rig.band_mesh(back, face, blade_width), Vector3.ZERO, _mats.paint)
 	Rig.plate(_blade, PackedVector2Array([Vector2(-0.062, 0.0), Vector2(-0.045, 0.0), Vector2(-0.012, 0.07), Vector2(-0.03, 0.075)]),
-			blade_width + 0.01, 0.0, _mats.steel)
+			blade_width - 0.034, 0.0, _mats.steel)
 	Rig.block(_blade, Vector3(blade_width * 0.96, 0.05, 0.05), Vector3(0.0, 0.29, 0.005), _mats.paint)
 	Rig.block(_blade, Vector3(blade_width * 0.96, 0.05, 0.06), Vector3(0.0, 0.1, 0.03), _mats.paint)
 	for s in [-1.0, 1.0]:
 		Rig.plate(_blade, PackedVector2Array([Vector2(-0.05, 0.02), Vector2(0.0, 0.02), Vector2(0.03, 0.12), Vector2(0.025, 0.25),
 				Vector2(-0.01, 0.32), Vector2(-0.04, 0.32), Vector2(0.0, 0.17)]), 0.02, s * (blade_width * 0.5 - 0.01), _mats.paint)
-		Rig.plate(_blade, PackedVector2Array([Vector2(0.0, 0.08), Vector2(0.1, 0.1), Vector2(0.1, 0.18), Vector2(0.0, 0.24)]),
+		Rig.plate(_blade, PackedVector2Array([Vector2(0.016, 0.08), Vector2(0.1, 0.1), Vector2(0.1, 0.18), Vector2(0.016, 0.24)]),
 				0.09, s * 0.25, _mats.paint, 0.01)
-	Rig.plate(_blade, PackedVector2Array([Vector2(0.0, 0.18), Vector2(0.1, 0.24), Vector2(0.1, 0.29), Vector2(0.0, 0.31)]),
+	Rig.plate(_blade, PackedVector2Array([Vector2(0.016, 0.18), Vector2(0.1, 0.24), Vector2(0.1, 0.29), Vector2(0.0, 0.31)]),
 			0.07, 0.0, _mats.paint, 0.01)
 	_blade_arms = Node3D.new()
 	_blade_arms.name = "BladeArms"
