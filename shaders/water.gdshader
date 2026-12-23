@@ -140,9 +140,9 @@ void fragment() {
 	// Fast water is broken up and paler.
 	float a = fract(TIME * 0.9);
 	float b = fract(TIME * 0.9 + 0.5);
-	float bubbles = mix(texture(grain_tex, spot * 0.6 - flow * a * 0.5).b,
-			texture(grain_tex, spot * 0.6 + 0.43 - flow * b * 0.5).b, abs(a * 2.0 - 1.0));
-	float froth = smoothstep(0.6, 1.7, speed) * smoothstep(0.42, 0.66, bubbles);
+	float bubbles = mix(texture(grain_tex, spot * 0.9 - flow * a * 0.5).b,
+			texture(grain_tex, spot * 0.9 + 0.43 - flow * b * 0.5).b, abs(a * 2.0 - 1.0));
+	float froth = smoothstep(0.6, 1.7, speed) * smoothstep(0.3, 0.85, bubbles);
 	vec3 tint = mix(mud, vec3(0.72, 0.64, 0.52), froth * 0.6);
 	cloud = max(cloud, froth * 0.6);
 	float glance = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);

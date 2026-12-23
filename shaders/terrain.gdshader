@@ -157,13 +157,15 @@ void fragment() {
 	vec3 n = normalize(world_normal);
 	vec3 w = pow(abs(n), vec3(4.0));
 	w /= (w.x + w.y + w.z);
-	vec2 water_uv = (world_pos.xz - water_first) / water_size + 0.5 / vec2(textureSize(water_tex, 0));
-	float wet = max(wetness, smoothstep(0.0, 0.004, textureLod(water_tex, water_uv, 0.0).r));
 	vec3 pdx = dFdx(world_pos);
 	vec3 pdy = dFdy(world_pos);
 	float patches = fbm(world_pos.xz * patch_scale);
 	vec4 grain = detail(grain_tex, grain_scale, w, pdx, pdy);
 	vec4 lumps = detail(lumps_tex, lumps_scale, w, pdx, pdy);
+	// Off to the side a bit, so the damp edge doesn't follow the water's grid.
+	vec2 stray = (vec2(patches, fbm(world_pos.zx * 1.7)) - 0.5) * 0.3 + (vec2(grain.w, lumps.w) - 0.5) * 0.2;
+	vec2 water_uv = (world_pos.xz + stray - water_first) / water_size + 0.5 / vec2(textureSize(water_tex, 0));
+	float wet = max(wetness, smoothstep(0.0, 0.02, textureLod(water_tex, water_uv, 0.0).r));
 
 	vec4 ground = COLOR;
 	vec2 kind = UV;
