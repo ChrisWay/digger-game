@@ -2,8 +2,9 @@ extends SceneTree
 ## Headless checks that machines have weight: the swing ramps up and coasts to
 ## a stop (slower with a full bucket at full reach), pushing the bucket down
 ## on firm ground lifts the machine and letting up sets it down again, loose
-## spoil gives way instead, pulling on a planted bucket drags the machine
-## along, the body rocks a little and settles, and no soil is lost.
+## spoil gives way instead, digging moves the soil and not the machine, pulling
+## on a planted bucket with the front reared up drags the machine along, the
+## body rocks a little and settles, and no soil is lost.
 ## Run:  godot --headless --path . -s res://tests/test_weight.gd
 
 var main: Node
@@ -55,6 +56,11 @@ func pose(m, boom: float, stick: float, bucket: float) -> void:
 
 func edge(m) -> Vector3:
 	return m._tool_node.global_transform * m._tool.edge_local
+
+
+## Where it stands on the ground, whether or not it is reared up.
+func standing(m) -> Vector2:
+	return Vector2(m._ground_xform.origin.x, m._ground_xform.origin.z)
 
 
 ## All the soil there is, as the room it took up in the ground.
@@ -181,10 +187,11 @@ func _physics_process(_dt: float) -> bool:
 				d.empty_buckets()
 				pose(d, 10.0, -75.0, 0.0)
 				hold(["boom_down"])
-			if sf == 110:
+			if sf == 200:
+				check(d.tip_angle > deg_to_rad(5.0), "holding the boom down rears it up %.0f°" % rad_to_deg(d.tip_angle))
 				r.at = d.global_position
-				hold(["stick_in"])
-			if sf == 230:
+				hold(["boom_down", "stick_in"])
+			if sf == 380:
 				r.pulled = -(d.global_position - r.at).z
 				check(r.pulled > 0.2, "pulling on the planted bucket drags it forward %.2f m" % r.pulled)
 				hold([])
@@ -192,9 +199,9 @@ func _physics_process(_dt: float) -> bool:
 				d.teleport(Vector3(-25, 0, 20), 0.0)
 				pose(d, 40.0, -75.0, 0.0)
 				r.at = d.global_position
-			if sf == 240:
+			if sf == 390:
 				hold(["stick_in"])
-			if sf == 300:
+			if sf == 450:
 				check(d.global_position.distance_to(r.at) < 0.02, "the same pull in the air doesn't")
 				next()
 		7, 8, 9, 10:  # push down with the bucket lying on its back
@@ -215,7 +222,35 @@ func _physics_process(_dt: float) -> bool:
 						"a loose heap" if heap else "firm ground", buried(m) * 1000.0, rad_to_deg(m.tip_angle)])
 				hold([])
 				next()
-		11:
+		11, 12, 13, 14, 15, 16:  # an ordinary pull: teeth in, then stick in
+			var m = [d, big, hoe][(scene - 11) % 3]
+			var curl := scene >= 14
+			if sf == 1:
+				use(m)
+				hoe.rear_mode = m == hoe
+				m.empty_buckets()
+				m.teleport(Vector3(-40.0 + (scene - 11) * 14.0, 0, 40), 0.0)
+				pose(m, 32.0, -65.0, -50.0)
+				hold(["boom_down"])
+				r.bite = 0.0
+			if r.bite == 0.0:
+				var e := edge(m)
+				if e.y < t.get_firm_height_at(m.global_position) - m._tool.edge_local.length() * 0.9 or sf > 300:
+					r.bite = 1.0
+					r.start = sf
+					r.at = standing(m)
+					r.edge = e
+					hold(["stick_in", "bucket_curl"] if curl else ["stick_in"])
+			elif sf == r.start + 150:
+				var slid: float = (standing(m) - r.at).length()
+				var size: float = m._tool.edge_local.length()
+				var how := "curling and pulling" if curl else "pulling the stick in"
+				check(slid < size * 0.25, "%s: %s digs without dragging it along (%.2f m)" % [m.display_name, how, slid])
+				check((edge(m) - r.edge).length() > size * 0.8, "and the bucket comes through the soil (%.2f m)" %
+						(edge(m) - r.edge).length())
+				hold([])
+				next()
+		17:
 				if failures == 0:
 					print("ALL TESTS PASSED")
 				quit(1 if failures > 0 else 0)

@@ -47,11 +47,13 @@ func rise(m) -> float:
 	return top
 
 
-## All the soil there is, as the room it took up in the ground.
-func total(m) -> float:
-	var sum: float = t.soil_volume() + Soil.in_ground(m._tool.load_mix)
-	if "loader_soil" in m:  # the front bucket may scrape some up too
-		sum += Soil.in_ground(m.loader_soil.load_mix)
+## All the soil there is, as the room it took up in the ground. A machine left
+## from an earlier case may still be pouring out its bucket.
+func total() -> float:
+	var sum: float = t.soil_volume()
+	for m in main.get_node("Machines").get_children():
+		for b in ([m.loader_soil, m.hoe_soil] if "loader_soil" in m else m.buckets()):
+			sum += Soil.in_ground(b.load_mix)
 	return sum + Soil.in_ground(main.get_node("SoilParticles").in_flight())
 
 
@@ -89,7 +91,7 @@ func _physics_process(_dt: float) -> bool:
 		m._apply_joints()
 		m._reset_motion()
 		highest = 0.0
-		v0 = total(m)
+		v0 = total()
 		hold(way)
 	if sf % 2 == 0:
 		highest = maxf(highest, rise(m))
@@ -100,8 +102,8 @@ func _physics_process(_dt: float) -> bool:
 	var size: float = m._tool.edge_local.length()
 	check(highest < size, "%s, boom %.0f°, %s: soil rises %.2f m (bucket %.2f m)" % [m.display_name, cases[0][1],
 			way, highest, size])
-	if absf(total(m) - v0) > 1e-3:
-		check(false, "soil lost or gained (%.6f m3)" % (total(m) - v0))
+	if absf(total() - v0) > 1e-3:
+		check(false, "soil lost or gained (%.6f m3)" % (total() - v0))
 	best[way] = maxf(best.get(way, 0.0), highest)
 	cases.pop_front()
 	if not cases.is_empty():

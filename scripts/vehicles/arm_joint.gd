@@ -8,6 +8,9 @@ extends RefCounted
 var rate := 0.0
 ## Seconds to reach full speed from rest (GUESS, set per machine).
 var ramp := 0.2
+## Hardest it can push at the bucket, as a share of the machine's weight. A
+## boom can lift the whole machine, a stick or bucket can't.
+var push := 1.5
 
 
 func _init(ramp_seconds := 0.2) -> void:

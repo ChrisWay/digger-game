@@ -356,11 +356,11 @@ speeds and joint limits are numbers in the scripts. The excavator script has
 - Every bucket uses `BucketSoil` (`scripts/vehicles/bucket_soil.gd`). The
   cutting edge carves away everything above it (`DigTerrain.carve`). While
   there is room, the soil goes into the bucket (heaped up to 15% over its
-  rim). Once it is full it stops cutting, and the ground just resists. While
-  the bucket is buried, the ground holds its load in. Out of the ground, it
-  pours off whatever its tilt can't hold. Dragged heel-first along the ground,
-  the bucket pushes soil ahead of it, clear of its next cut, and never more than
-  it sweeps through.
+  rim). Once it is full it stops scooping: pulled on along the ground, it
+  ploughs, and soil heaps up ahead of it. While the bucket is buried, the
+  ground holds its load in. Out of the ground, it pours off whatever its tilt
+  can't hold. Dragged heel-first along the ground, the bucket pushes soil
+  ahead of it, clear of its next cut, and never more than it sweeps through.
 - **Things on site are solid** (`SolidBox`, `scripts/world/solid_box.gd`).
   Machines, the dump truck, the cabin and the fence are each a handful of
   boxes. A machine checks its own before it drives or moves its arm, and only
@@ -395,13 +395,21 @@ speeds and joint limits are numbers in the scripts. The excavator script has
   forcing the bucket in: the flat of a bucket holds it up on firm ground,
   while teeth sink into loose spoil. The curved back of a bucket never goes
   through the surface: it rests on firm ground, and packs a loose heap down
-  a little before that holds it too (`BucketSoil.find_rest`). Pulling on a planted bucket drags the
-  machine along when its tracks grip less than the arm pulls, which gets a
-  digger up a bank or out of soft ground. Starting and stopping something
-  heavy also rocks the body on its tracks. That is only for show, and fades
-  out while a tool is at the ground so it can't shake the cut. The numbers
-  are guesses to tune (`arm_ramp`, `slew_ramp`, `track_ramp`, `arm_pull`,
-  `rock_hz`).
+  a little before that holds it too (`BucketSoil.find_rest`). Starting and
+  stopping something heavy also rocks the body on its tracks. That is only for
+  show, and fades out while a tool is at the ground so it can't shake the cut.
+  The numbers are guesses to tune (`arm_ramp`, `slew_ramp`, `track_ramp`,
+  `heave_speed`, `rock_hz`).
+- **Digging moves the soil, not the machine** (`Machine._give`). Pulling on a
+  buried bucket is a contest between the soil, the ram and the tracks, and
+  the weakest gives. The rams push as hard as real ones (`stick_push` and
+  `bucket_push`, from data sheets: a stick pulls with about half the machine's
+  weight), and tracks grip as well as real ones (`DigTerrain.grip_at`: 0.9 of
+  the weight on firm ground, 0.6 on loose), so with its tracks on firm ground
+  a digger stays put. A bucket stuck too deep grinds along slowly: raise the
+  boom. To pull the machine along on purpose, up a bank or out of soft
+  ground, hold the boom down until the front rears up, then pull the stick
+  in.
 - **Machines can tip over.** Each machine shares its operating mass between
   its parts (undercarriage, house and counterweight, boom, stick, bucket, plus
   whatever soil is in the bucket). The centre of mass is projected along

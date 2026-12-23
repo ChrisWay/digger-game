@@ -413,14 +413,18 @@ func dig_strength_at(world_pos: Vector3) -> float:
 	return lerpf(Soil.DIG_STRENGTH[m], Soil.DIG_STRENGTH_WET[m], moisture)
 
 
-## How well tracks or tyres grip at [param world_pos] (friction
-## coefficient): good on firm ground, poor on loose spoil, worse when wet.
-## GUESSES.
-func grip_at(world_pos: Vector3) -> float:
+## How well tracks (or [param tyres]) grip at [param world_pos]: the hardest they
+## can push along the ground, as a share of the weight on them. Good on firm
+## ground, poorer on loose spoil, worse when wet. From the usual coefficient of
+## traction tables: tracks 0.9 on firm earth, 0.6 on loose earth and 0.7 on wet
+## clay loam, tyres 0.55, 0.45 and 0.45.
+func grip_at(world_pos: Vector3, tyres := false) -> float:
 	var g := _world_to_grid(world_pos)
 	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
 	var spoil := clampf(loose[i] / 0.1, 0.0, 1.0) * (1.0 - compaction[i])
-	return lerpf(0.75, 0.45, spoil) * (1.0 - 0.25 * moisture)
+	if tyres:
+		return lerpf(0.55, 0.45, spoil) * (1.0 - 0.18 * moisture)
+	return lerpf(0.9, 0.6, spoil) * (1.0 - 0.22 * moisture)
 
 
 ## Mean compaction of loose material within [param radius] (for jobs/HUD).

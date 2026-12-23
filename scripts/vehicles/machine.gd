@@ -29,13 +29,14 @@ extends Node3D
 @export var unsupported_drop := 0.35
 
 @export_group("Weight")
-## Hardest the arm can pull along the ground, as a share of the machine's
-## weight. Where the tracks grip less than this, the machine slides towards a
-## bucket that won't come (GUESS).
-@export var arm_pull := 0.55
+## Hardest the stick can pull and the bucket can curl, as a share of the
+## machine's weight. Data sheets give the digging forces: a Cat 320 (22.7 t)
+## pulls 106 kN and curls 150 kN, a Kubota U27-4 (2.6 t) 12.3 kN and 21 kN.
+@export var stick_push := 0.48
+@export var bucket_push := 0.75
 ## Speed of an arm joint while it is moving the machine instead of the soil,
 ## relative to moving freely (GUESS).
-@export var heave_speed := 0.6
+@export var heave_speed := 0.5
 ## How fast the body rocks on its tracks or tyres when something heavy starts
 ## or stops, cycles per second (GUESS: small machines are livelier).
 @export var rock_hz := 2.0
@@ -143,6 +144,13 @@ var _fixed_at := Vector3(INF, INF, INF)
 const GRAVITY := 9.81
 const MAX_PROP := deg_to_rad(25.0)
 const MAX_ROCK := deg_to_rad(1.5)
+## Speed of an arm joint forcing a buried bucket through soil its ram can easily
+## break, relative to moving freely (GUESS).
+const SOIL_GIVES := 0.35
+## Speed of the arm dragging the machine along, relative to lifting it (GUESS).
+const DRAG_SPEED := 0.5
+## Grip left with the machine reared up on its bucket (GUESS).
+const REARED_GRIP := 0.5
 const TIPPED_REST := deg_to_rad(80.0)
 
 
@@ -239,13 +247,19 @@ func _move_joint(joint: ArmJoint, angle: float, input: float, top_speed: float, 
 	var swept := axis.cross(xf * _touch - pivot) * dir
 	if _resting and swept.y < -0.2 * swept.length():
 		free = 0.0  # the back can't be pushed into firm ground
+	elif free < SOIL_GIVES and input * dir > 0.0:
+		# However buried or full the bucket is, soil weaker than the ram gives
+		# way to its teeth. Stronger soil only lets it grind along.
+		var hold := _tool.bearing(_tool_node, _terrain, swept)
+		var beaten := 1.0 - smoothstep(0.6, 1.6, hold / maxf(_mass * GRAVITY * joint.push, 1.0))
+		free = maxf(free, SOIL_GIVES * lerpf(0.3, 1.0, beaten) * _tool.cutting(_tool_node, swept))
 	_tool.resistance = minf(_tool.resistance, free)
 	# In the air a joint coasts on when the lever is let go. In the ground the
 	# lever has to keep pushing.
 	var through := top_speed * free * lerpf(absf(input), 1.0, free)
 	var most := through
 	if absf(joint.rate) > through and input * dir > 0.0 and absf(axis.y) < 0.8:
-		most = lerpf(through, maxf(through, top_speed * absf(input) * heave_speed), _give(swept.normalized()))
+		most = lerpf(through, maxf(through, top_speed * absf(input) * heave_speed), _give(swept.normalized(), joint.push))
 	joint.rate = clampf(joint.rate, -most, most)
 	var next := clampf(angle + joint.rate * delta, lo, hi)
 	var moved := absf(next - angle)
@@ -253,37 +267,58 @@ func _move_joint(joint: ArmJoint, angle: float, input: float, top_speed: float, 
 		joint.stop()  # end of the ram
 	var cut := minf(moved, through * delta)
 	_through += swept * deg_to_rad(cut)
-	_press += swept * deg_to_rad(moved - cut)
+	var refused := swept * deg_to_rad(moved - cut)
+	if _resting and joint.push < 1.0:
+		# Nothing is dug in, so the back slides along the ground. Under the
+		# weight a boom puts on it, it stays put.
+		_through += Vector3(refused.x, 0.0, refused.z)
+		refused = Vector3(0.0, refused.y, 0.0)
+	_press += refused
 	return next
 
 
 ## Share (0..1) of a blocked push in direction [param dir] (world, unit) that
-## the machine takes up by moving itself. Pushing down lifts it if the ground
-## under the bucket bears more than that takes; pulling along the ground drags
-## it if the bucket holds better than the tracks grip.
-func _give(dir: Vector3) -> float:
+## the machine takes up by moving itself, when the joint can push with
+## [param push] times the machine's weight. Whichever is weakest gives: the
+## soil, the ram or the machine's hold on the ground. Pushing down lifts the
+## machine if the soil and the ram both bear more than that takes; pulling
+## along the ground drags it if both beat the grip of its tracks. If the ram is
+## the weakest, everything stalls.
+func _give(dir: Vector3, push: float) -> float:
 	if _mass <= 0.0 or tipped_over:
 		return 0.0
 	var hold := _tool.rest_bearing(_tool_node, _terrain) if _resting else _tool.bearing(_tool_node, _terrain, dir)
 	if hold <= 0.0:
 		return 0.0
+	var weight := _mass * GRAVITY
+	var force := minf(hold, weight * push)
 	var lift := _lift_force(global_transform.affine_inverse() * (_tool_node.global_transform * _touch))
 	var give := 0.0
 	var down := maxf(-dir.y, 0.0)
 	if down > 0.0:
 		# A resting back slides along as the arm pushes it down.
-		give += (1.0 if _resting else down * down) * smoothstep(0.9, 1.4, hold / maxf(lift.x, 1.0))
+		give += (1.0 if _resting else down * down) * smoothstep(0.9, 1.4,
+				force * (1.0 if _resting else down) / maxf(lift.x, 1.0))
 	var along := Vector2(dir.x, dir.z).length()
-	if along > 0.0:
-		var weight := _mass * GRAVITY
+	if along > 0.0 and not _resting:
 		var on_tracks := weight - (minf(lift.x, weight) if propped else 0.0)
 		var fwd := global_basis.z * _foot_half_length * 0.6
-		var grip := (_terrain.grip_at(global_position + fwd) + _terrain.grip_at(global_position - fwd)) * 0.5
-		give += along * along * smoothstep(0.9, 1.2, minf(hold, weight * arm_pull) / maxf(grip * on_tracks, 1.0))
+		var tyres := _on_tyres()
+		var grip := (_terrain.grip_at(global_position + fwd, tyres) + _terrain.grip_at(global_position - fwd, tyres)) * 0.5
+		if propped:
+			# Reared up it stands on the very ends of its tracks, which is how
+			# an operator pulls a machine along on purpose.
+			grip *= lerpf(1.0, REARED_GRIP, smoothstep(deg_to_rad(4.0), deg_to_rad(8.0), tip_angle))
+		give += DRAG_SPEED * along * along * smoothstep(0.9, 1.2, force * along / maxf(grip * on_tracks, 1.0))
 	if propped:
 		# The rams run out of push as the machine rears up.
 		give *= 1.0 - smoothstep(MAX_PROP - deg_to_rad(4.0), MAX_PROP - deg_to_rad(0.5), tip_angle)
 	return clampf(give, 0.0, 1.0)
+
+
+## True if it stands on tyres, which grip less than tracks.
+func _on_tyres() -> bool:
+	return wheeled
 
 
 ## Force (N) the ground has to push up with at [param edge] (machine local) to
