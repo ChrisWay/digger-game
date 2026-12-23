@@ -209,28 +209,66 @@ func _update_load_visual() -> void:
 
 
 func _build() -> void:
-	var red := _m(paint)
-	var dark := _m(Color(0.12, 0.12, 0.13))
-	var steel := _m(Color(0.55, 0.56, 0.58), 0.8)
-	var rubber := _m(Color(0.06, 0.06, 0.06))
-	var glass := _m(Color(0.2, 0.3, 0.4, 0.5))
-	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	# Chassis, front is -Z.
-	_b(Vector3(1.0, 0.35, 8.0), Vector3(0, 0.75, 0.2), dark)
-	# Cab
-	_b(Vector3(2.4, 1.7, 1.8), Vector3(0, 1.85, -3.1), red)
-	_b(Vector3(2.3, 0.8, 0.05), Vector3(0, 2.25, -4.02), glass)
-	_b(Vector3(2.4, 0.4, 0.3), Vector3(0, 1.0, -4.05), dark)  # bumper
-	# Tipper body
-	_body_origin = Vector3(0, 1.25, 1.2)
+	var mats := Rig.materials(paint, Color(0.12, 0.12, 0.13))
 	var bx := body_size.x
 	var by := body_size.y
 	var bz := body_size.z
-	_b(Vector3(bx + 0.16, 0.12, bz + 0.16), _body_origin + Vector3(0, -0.06, 0), red)       # floor
-	for side in [-1.0, 1.0]:
-		_b(Vector3(0.08, by, bz + 0.16), _body_origin + Vector3(side * (bx * 0.5 + 0.04), by * 0.5, 0), red)
-	_b(Vector3(bx + 0.16, by + 0.3, 0.08), _body_origin + Vector3(0, (by + 0.3) * 0.5, -bz * 0.5 - 0.04), red)  # headboard
-	_b(Vector3(bx + 0.16, by, 0.08), _body_origin + Vector3(0, by * 0.5, bz * 0.5 + 0.04), red)       # tailgate
+	_body_origin = Vector3(0, 1.25, 1.2)
+
+	# Chassis, front is -Z: two rails with cross members.
+	for s in [-1.0, 1.0]:
+		Rig.block(self, Vector3(0.1, 0.26, 7.2), Vector3(s * 0.42, 0.88, -0.22), mats.dark)
+	for z: float in [-3.6, -2.2, -0.9, 0.4, 2.1, 3.3]:
+		Rig.block(self, Vector3(0.8, 0.18, 0.12), Vector3(0.0, 0.88, z), mats.dark)
+	Rig.block(self, Vector3(2.2, 0.12, 0.1), Vector3(0.0, 0.72, 3.4), mats.dark)  # rear bar
+	Rig.block(self, Vector3(0.8, 0.7, 1.3), Vector3(0.0, 0.95, -3.1), mats.dark)  # engine
+
+	# Cab.
+	var cab_floor := 1.06
+	Rig.cab(self, PackedVector2Array([Vector2(-4.05, cab_floor), Vector2(-3.92, 2.68), Vector2(-2.28, 2.68), Vector2(-2.25, cab_floor)]),
+			0.0, 2.36, 0.09, Vector3(1.8, 1.8, 1.95), mats)
+	Rig.block(self, Vector3(2.2, 0.08, 1.65), Vector3(0.0, 1.25, -3.12), mats.dark)
+	for s in [-1.0, 1.0]:
+		Rig.seat(self, Vector3(s * 0.62, 1.29, -2.85), 0.35, mats)
+	Rig.block(self, Vector3(2.1, 0.3, 0.3), Vector3(0.0, 1.66, -3.8), mats.dark)
+	Rig.steering(self, Vector3(-0.62, 1.4, -3.75), Vector3(-0.62, 1.95, -3.5), 0.2, mats)
+	# Grille, bumper, lamps, mirrors, steps.
+	Rig.block(self, Vector3(1.5, 0.42, 0.05), Vector3(0.0, 1.5, -4.06), mats.dark)
+	for k in 4:
+		Rig.block(self, Vector3(1.4, 0.025, 0.03), Vector3(0.0, 1.36 + k * 0.095, -4.09), mats.steel, 0.0)
+	Rig.block(self, Vector3(2.38, 0.36, 0.26), Vector3(0.0, 0.88, -4.02), mats.dark, 0.05)
+	for s in [-1.0, 1.0]:
+		Rig.lamp(self, Vector3(s * 0.95, 0.93, -4.1), 0.24, mats)
+		Rig.lamp(self, Vector3(s * 0.95, 0.86, 3.42), 0.18, mats, true)
+		Rig.rod(self, Vector3(s * 1.15, 2.5, -3.95), Vector3(s * 1.34, 2.42, -4.08), 0.018, mats.dark)
+		Rig.block(self, Vector3(0.2, 0.42, 0.07), Vector3(s * 1.36, 2.2, -4.08), mats.dark, 0.02)
+		# Fuel tank and air tanks behind the second axle.
+		Rig.rod(self, Vector3(s * 0.84, 0.76, -0.75), Vector3(s * 0.84, 0.76, 0.55), 0.24, mats.steel)
+
+	# Tipper body, with ribs down its sides and a ram between it and the cab.
+	Rig.block(self, Vector3(bx + 0.16, 0.12, bz + 0.16), _body_origin + Vector3(0, -0.06, 0), mats.paint, 0.0)       # floor
+	for s in [-1.0, 1.0]:
+		var side := Vector3(s * (bx * 0.5 + 0.04), 0.0, 0.0)
+		Rig.block(self, Vector3(0.08, by, bz + 0.16), _body_origin + side + Vector3(0, by * 0.5, 0), mats.paint, 0.01)
+		Rig.block(self, Vector3(0.12, 0.09, bz + 0.18), _body_origin + side + Vector3(s * 0.02, by - 0.02, 0), mats.paint, 0.015)
+		Rig.block(self, Vector3(0.12, 0.1, bz + 0.18), _body_origin + side + Vector3(s * 0.02, -0.02, 0), mats.paint, 0.015)
+		for k in 6:
+			Rig.block(self, Vector3(0.07, by, 0.1), _body_origin + side + Vector3(s * 0.05, by * 0.5, (k / 5.0 - 0.5) * (bz - 0.1)), mats.paint, 0.012)
+		Rig.block(self, Vector3(0.1, 0.12, bz), Vector3(s * 0.42, 1.1, _body_origin.z), mats.dark)
+		Rig.block(self, Vector3(0.05, 0.16, 0.14), _body_origin + Vector3(s * bx * 0.42, by + 0.02, bz * 0.5 + 0.08), mats.dark)  # tailgate hinges
+	Rig.block(self, Vector3(bx + 0.16, by + 0.3, 0.08), _body_origin + Vector3(0, (by + 0.3) * 0.5, -bz * 0.5 - 0.04), mats.paint, 0.01)  # headboard
+	Rig.block(self, Vector3(bx + 0.2, 0.09, 0.12), _body_origin + Vector3(0, by + 0.28, -bz * 0.5 - 0.05), mats.paint, 0.015)
+	Rig.block(self, Vector3(bx + 0.16, by, 0.08), _body_origin + Vector3(0, by * 0.5, bz * 0.5 + 0.04), mats.paint, 0.01)       # tailgate
+	for k in 3:
+		Rig.block(self, Vector3(bx + 0.1, 0.07, 0.06), _body_origin + Vector3(0, 0.12 + k * 0.42, bz * 0.5 + 0.1), mats.paint, 0.012)
+	Rig.cyl(self, 0.15, 1.1, Vector3(0.0, 1.4, -1.28), mats.dark, false)
+	Rig.cyl(self, 0.11, 0.5, Vector3(0.0, 2.1, -1.28), mats.chrome, false)
+	Rig.block(self, Vector3(0.36, 0.14, 0.32), Vector3(0.0, 2.34, -1.15), mats.dark)
+	Rig.block(self, Vector3(0.5, 0.16, 0.36), Vector3(0.0, 0.92, -1.28), mats.dark)
+	Rig.cyl(self, 0.09, 1.0, Vector3(0.95, 1.75, -2.05), mats.dark, false)
+	Rig.cyl(self, 0.06, 0.75, Vector3(0.95, 2.6, -2.05), mats.chrome, false)
+	Rig.block(self, Vector3(0.5, 0.5, 0.3), Vector3(0.72, 1.0, -2.05), mats.dark)
+
 	_solid(Vector3(bx + 0.16, 1.15, 8.0), Vector3(0, 0.6, 0.2))  # chassis and wheels
 	_solid(Vector3(2.4, 1.9, 2.0), Vector3(0, 1.75, -3.15))       # cab
 	for side in [-1.0, 1.0]:
@@ -238,58 +276,53 @@ func _build() -> void:
 	_solid(Vector3(bx + 0.16, by + 0.3, 0.08), _body_origin + Vector3(0, (by + 0.3) * 0.5, -bz * 0.5 - 0.04))
 	_solid(Vector3(bx + 0.16, by, 0.08), _body_origin + Vector3(0, by * 0.5, bz * 0.5 + 0.04))
 	_load_mesh = MeshInstance3D.new()
-	var lm := BoxMesh.new()
-	lm.size = Vector3(bx - 0.02, 1.0, bz - 0.02)
-	_load_mesh.mesh = lm
+	_load_mesh.mesh = _heap_mesh(bx - 0.02, bz - 0.02)
 	_load_mesh.material_override = SoilLook.load_material()
 	_load_mesh.set_meta("keep", true)
 	add_child(_load_mesh)
 	_update_load_visual()
-	# Wheels: one steer axle, three at the back.
-	for z in [-3.0, 0.2, 1.6, 3.0]:
+
+	# Wheels: two steering axles, then two driven ones with twin tyres.
+	for z: float in [-3.05, -1.62, 1.35, 2.62]:
+		var twin := z > 0.0
+		Rig.cyl(self, 0.09, 1.9, Vector3(0.0, 0.5, z), mats.dark)
 		for side in [-1.0, 1.0]:
-			var w := Node3D.new()
-			w.position = Vector3(side * 1.05, 0.5, z)
-			add_child(w)
-			var t := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.5
-			cm.bottom_radius = 0.5
-			cm.height = 0.4
-			t.mesh = cm
-			t.rotation.z = PI * 0.5
-			t.material_override = rubber
-			w.add_child(t)
-			var hub := MeshInstance3D.new()
-			var hm := CylinderMesh.new()
-			hm.top_radius = 0.25
-			hm.bottom_radius = 0.25
-			hm.height = 0.42
-			hub.mesh = hm
-			hub.rotation.z = PI * 0.5
-			hub.material_override = steel
-			w.add_child(hub)
-			_wheels.append(w)
+			for x: float in ([1.07, 0.78] if twin else [1.03]):
+				var w := Node3D.new()
+				w.position = Vector3(side * x, 0.5, z)
+				add_child(w)
+				Rig.wheel(w, 0.5, 0.26 if twin else 0.32, side, mats, mats.steel, 22)
+				_wheels.append(w)
+			var guard := Vector2(z, 0.5)
+			Rig.add(self, Rig.band_mesh(Rig.arc(guard, 0.58, deg_to_rad(15.0), deg_to_rad(165.0), 12),
+					Rig.arc(guard, 0.555, deg_to_rad(15.0), deg_to_rad(165.0), 12), 0.56 if twin else 0.36),
+					Vector3(side * (0.92 if twin else 1.02), 0.0, 0.0), mats.dark)
+
+
+## A heap filling a box [param w] by [param l], 1 m deep on average: highest
+## in the middle and a little lumpy. Its height is scaled to the load.
+static func _heap_mesh(w: float, l: float) -> ArrayMesh:
+	const NX := 14
+	const NZ := 24
+	var top := func(i: int, j: int) -> Vector3:
+		var a := i / float(NX) * 2.0 - 1.0
+		var b := j / float(NZ) * 2.0 - 1.0
+		var y := 0.62 + 0.86 * (1.0 - a * a) * (1.0 - b * b)
+		y += 0.05 * sin(i * 2.3 + j * 1.1) + 0.04 * sin(j * 2.9 - i * 1.7)
+		return Vector3(a * w * 0.5, y - 0.5, b * l * 0.5)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	for i in NX:
+		for j in NZ:
+			var p: Array[Vector3] = [top.call(i, j), top.call(i + 1, j), top.call(i + 1, j + 1), top.call(i, j + 1)]
+			for k: int in [0, 1, 2, 0, 2, 3]:
+				st.add_vertex(p[k])
+	st.index()
+	st.generate_normals()
+	return st.commit()
 
 
 func _solid(size: Vector3, pos: Vector3) -> void:
 	solids.append(SolidBox.new(self, size, pos))
 
-
-func _m(c: Color, metal := 0.1) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.metallic = metal
-	m.roughness = 0.6
-	return m
-
-
-func _b(size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
-	mi.position = pos
-	mi.material_override = mat
-	add_child(mi)
-	return mi

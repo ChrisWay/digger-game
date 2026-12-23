@@ -267,8 +267,16 @@ Tuning knobs are exported on the `Terrain` node in `scenes/main.tscn`.
 ## How the machines work
 
 All machines extend `Machine` (`scripts/vehicles/machine.gd`) and are built
-from primitives, so every dimension, speed and joint limit is an exported
-number. The excavator script has `MINI` and `LARGE` presets.
+by code when the game starts, so there are no model files, and dimensions,
+speeds and joint limits are numbers in the scripts. The excavator script has
+`MINI` and `LARGE` presets.
+
+- **Models.** `Rig` (`scripts/vehicles/rig.gd`) makes the parts: bevelled
+  blocks, plates cut to a side profile, tapering booms, wheels, cabs and seats.
+  A `HydraulicRam` runs between two pins; its barrel and rod are cut to length
+  from the joint's whole range, so they never stretch or come apart.
+  `BucketLinkage` is the rocker and link that turn a bucket. These are only
+  for show: they follow the joint angles.
 
 - Machines are kinematic. They sit on the ground by sampling it under their
   tracks or wheels and refuse slopes steeper than `max_climb_deg`. The
@@ -286,7 +294,8 @@ number. The excavator script has `MINI` and `LARGE` presets.
   Machines, the dump truck, the cabin and the fence are each a handful of
   boxes. A machine checks its own before it drives or moves its arm, and only
   a move that would push further into something is stopped, joint by joint, so
-  it can always back away. The truck's body is open on top, so a bucket can
+  it can always back away. Its own body counts too: a digger can't curl its
+  bucket through its blade or tracks. The truck's body is open on top, so a bucket can
   reach in. The truck checks its way too: it waits for a machine that is in
   it. A machine's own arm and body don't stop each other, and the job
   pegs and trees aren't solid.
@@ -398,6 +407,7 @@ godot --headless --path . -s res://tests/test_shove.gd
 godot --headless --fixed-fps 60 --path . -s res://tests/test_lessons.gd
 godot --headless --path . -s res://tests/test_menu.gd
 godot --headless --path . -s res://tests/test_sites.gd
+godot --headless --path . -s res://tests/test_models.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
