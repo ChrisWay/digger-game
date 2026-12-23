@@ -10,7 +10,7 @@ extends Node3D
 
 ## Things on the ground besides the machines, in the order they are put back.
 ## A level or a reset makes them as new.
-const ON_SITE: Array[String] = ["Water", "SoilParticles", "DumpTruck", "DigTool"]
+const ON_SITE: Array[String] = ["Water", "Marks", "SoilParticles", "DumpTruck", "DigTool"]
 ## A site is saved this often (s) while it is being played. It is also saved
 ## when the menu opens, the window loses focus and the game is closed.
 const SAVE_EVERY := 60.0

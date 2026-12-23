@@ -34,6 +34,7 @@ var _drum: Node3D
 var _drum_spin: Node3D
 var _tyres: Array[Node3D] = []
 var _front_frame: Node3D
+var _drum_tread: GroundMarks.Tread
 var _drum_phase := 0.0
 var _tyre_phase := 0.0
 var _shake := 0.0
@@ -154,6 +155,7 @@ func _support_polygon() -> PackedVector2Array:
 
 func _pose_arm() -> void:
 	_front_frame.rotation.y = deg_to_rad(steer) * 0.5
+	_drum_tread.at = _front_frame.transform * Vector3(_drum.position.x, 0.0, _drum.position.z)
 
 
 func _build_rig() -> void:
@@ -171,6 +173,8 @@ func _build_rig() -> void:
 	_front_frame.add_child(_drum)
 	_drum_spin = Node3D.new()
 	_drum.add_child(_drum_spin)
+	_drum_tread = GroundMarks.Tread.new(GroundMarks.Kind.DRUM, Vector3(0.0, 0.0, -hb), drum_width, 1.0, 0.9)
+	_treads.append(_drum_tread)
 	var h := drum_width * 0.5
 	var r := drum_radius
 	Rig.add(_drum_spin, Rig.lathe_mesh(PackedVector2Array([Vector2(-h + 0.16, 0.0), Vector2(-h + 0.16, r - 0.05), Vector2(-h, r - 0.04),
@@ -216,6 +220,8 @@ func _build_rig() -> void:
 		add_child(spin)
 		Rig.wheel(spin, tyre_radius, 0.52, side, _mats, _mats.paint, 18)
 		_tyres.append(spin)
+		_treads.append(GroundMarks.Tread.new(GroundMarks.Kind.TYRE, Vector3(side * 0.75, 0.0, hb), 0.52,
+				TAU * tyre_radius / 18, 0.8))
 		# Steering ram.
 		var base := Vector3(side * 0.5, 0.74, 0.42)
 		var lug := Vector3(side * 0.55, 0.74, -0.33)

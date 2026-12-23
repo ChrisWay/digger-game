@@ -10,6 +10,8 @@ shader_type spatial;
 
 render_mode diffuse_burley, cull_back;
 
+#include "marks.gdshaderinc"
+
 uniform sampler2DArray soil_tex : filter_nearest, repeat_disable;
 uniform sampler2DArray lump_tex : filter_linear, repeat_disable;
 uniform sampler2DArray height_tex : filter_nearest, repeat_disable;
@@ -65,7 +67,13 @@ void vertex() {
 	float size = mix(smallest, largest, pow(r.z, 3.0) * kind.x);
 	size *= smoothstep(0.15, 0.6, kind.y) * smoothstep(0.12, 0.35, kind.x);
 	vec3 pos = vec3(p.x * cell_size, ground(p), p.y * cell_size);
-	float away = distance((MODEL_MATRIX * vec4(pos, 1.0)).xyz, CAMERA_POSITION_WORLD);
+	vec3 world = (MODEL_MATRIX * vec4(pos, 1.0)).xyz;
+	// Whatever drove over them pressed them in.
+	vec3 mark = marks_place(world.xz);
+	if (mark.z >= 0.0) {
+		size *= 1.0 - smoothstep(0.05, 0.3, textureLod(marks_tex, mark, 1.0).g);
+	}
+	float away = distance(world, CAMERA_POSITION_WORLD);
 	size *= 1.0 - smoothstep(fade_start, fade_end, away);
 	// Any which way up, a bit squashed.
 	float a = r.w * TAU;

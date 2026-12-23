@@ -427,6 +427,8 @@ func _build_wheels() -> void:
 		pivot.add_child(spin)
 		Rig.wheel(spin, radius, radius * 0.7, side, _mats, _mats.paint, 16 if front else 20)
 		_wheels.append(spin)
+		_treads.append(GroundMarks.Tread.new(GroundMarks.Kind.TYRE, Vector3(pivot.position.x, 0.0, pivot.position.z),
+				radius * 0.7, TAU * radius / (16 if front else 20), 0.9))
 	Rig.block(self, Vector3(axle_track - 0.35, 0.16, 0.18), Vector3(0.0, front_wheel_radius, -hb), _mats.dark)
 	Rig.cyl(self, 0.13, axle_track - 0.4, Vector3(0.0, rear_wheel_radius, hb), _mats.dark)
 	Rig.cyl(self, 0.22, 0.4, Vector3(0.0, rear_wheel_radius, hb), _mats.dark)

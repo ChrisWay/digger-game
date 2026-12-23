@@ -33,6 +33,7 @@ var _speed := 0.0
 var _body_origin := Vector3.ZERO  ## inside floor centre of the body, local
 var _load_mesh: MeshInstance3D
 var _wheels: Array[Node3D] = []
+var _treads: Array[GroundMarks.Tread] = []
 
 
 func _ready() -> void:
@@ -73,6 +74,8 @@ func reset() -> void:
 	global_transform = _home
 	_snap_to_ground()
 	_home = global_transform
+	for t in _treads:
+		t.lift()
 	state = State.WAITING
 	blocked = false
 	_speed = 0.0
@@ -154,6 +157,9 @@ func _physics_process(delta: float) -> void:
 				_spin_wheels(-_speed * delta)
 	if state != State.WAITING:
 		_snap_y()
+		if _terrain.marks and state != State.AWAY:
+			for t in _treads:
+				_terrain.marks.roll(t, global_transform)
 
 
 ## Works out [member _speed] towards [param top]: the driver brakes for any
@@ -293,6 +299,10 @@ func _build() -> void:
 				add_child(w)
 				Rig.wheel(w, 0.5, 0.26 if twin else 0.32, side, mats, mats.steel, 22)
 				_wheels.append(w)
+				# The axles between only drive over what these leave.
+				if absf(z) > 2.0:
+					_treads.append(GroundMarks.Tread.new(GroundMarks.Kind.TYRE, Vector3(side * x, 0.0, z),
+							0.26 if twin else 0.32, TAU * 0.5 / 22, 0.9))
 			var guard := Vector2(z, 0.5)
 			Rig.add(self, Rig.band_mesh(Rig.arc(guard, 0.58, deg_to_rad(15.0), deg_to_rad(165.0), 12),
 					Rig.arc(guard, 0.555, deg_to_rad(15.0), deg_to_rad(165.0), 12), 0.56 if twin else 0.36),

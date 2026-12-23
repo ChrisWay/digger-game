@@ -69,6 +69,8 @@ var _start_pose := {}
 var _start_xform := Transform3D()
 ## Driven with a throttle and steering rather than a pair of tracks.
 var wheeled := false
+## What marks the ground it drives over.
+var _treads: Array[GroundMarks.Tread] = []
 ## Ground contact footprint used by [method _follow_ground].
 var _foot_half_length := 0.8
 var _foot_half_width := 0.5
@@ -383,6 +385,9 @@ func _make_ruts(moved: float) -> void:
 		# contact patch(es).
 		var amount := compaction_per_pass * moved / (2.0 * r) / in_row
 		_terrain.press(p, r, p.y, side, amount, displace)
+	if _terrain.marks:
+		for t in _treads:
+			_terrain.marks.roll(t, global_transform)
 
 
 ## Moves the machine without crossing slopes it can't climb: tries the move,
@@ -690,6 +695,8 @@ func _working_ground() -> bool:
 ## Forgets speeds and rocking, e.g. after being put somewhere else.
 func _reset_motion() -> void:
 	propped = false
+	for t in _treads:
+		t.lift()
 	_have_vel = false
 	_have_momentum = false
 	_rock = Vector2.ZERO
