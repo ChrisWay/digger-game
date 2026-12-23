@@ -129,6 +129,11 @@ func _process(_d: float) -> bool:
 	_ran = true
 	print("C# bridge: windows in, results back")
 	var ref_t = _make()
+	# Settled by the GDScript version, on a .NET build too.
+	ref_t._solver = null
+	ref_t._slide_speed.resize(ref_t.height.size())
+	ref_t._slide_stamp.resize(ref_t.height.size())
+	ref_t._slide_stamp.fill(-1000)
 	_scenario(ref_t)
 	var t = _make()
 	# No time limits, so both do the same passes however busy the computer is.

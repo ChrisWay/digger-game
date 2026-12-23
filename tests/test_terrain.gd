@@ -42,6 +42,7 @@ func _make_terrain(native: int = Soil.CLAY) -> Node3D:
 	t.sand_top = 0.0
 	t.sand_bottom = 100.0
 	t.gravel_depth = 100.0
+	t._update_repose()  # the C# solver has its own copy of these
 	for i in t.height.size():
 		t.height[i] = 0.0
 		t.orig[i] = 0.0
