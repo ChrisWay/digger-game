@@ -79,11 +79,11 @@ func _physics_process(_dt: float) -> bool:
 	var truck: DumpTruck = main.get_node("DumpTruck")
 	var inside := truck.global_transform * (truck._body_origin + Vector3(0, 0.02, 0))
 	var outside := inside + Vector3(0, 0, 6)
-	check(not truck.try_catch(outside, 0.01, Soil.CLAY), "soil beside the truck isn't caught")
+	check(not truck.try_catch(outside, [0.0, 0.01, 0.0, 0.0] as Array[float]), "soil beside the truck isn't caught")
 	for load in 3:
 		var n := 0
 		while truck.state == DumpTruck.State.WAITING and n < 1000:
-			truck.try_catch(inside, 0.05, Soil.CLAY)
+			truck.try_catch(inside, [0.0, 0.05, 0.0, 0.0] as Array[float])
 			n += 1
 		# Fast-forward the truck's trip.
 		for s in 500:

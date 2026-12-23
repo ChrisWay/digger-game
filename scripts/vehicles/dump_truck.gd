@@ -48,8 +48,9 @@ func _ready() -> void:
 
 
 ## Called by SoilParticles: returns true if the clump at [param pos] landed
-## in the body and was taken.
-func try_catch(pos: Vector3, volume: float, material: int) -> bool:
+## in the body and was taken. [param amounts] is the volume (m^3) of each
+## material in it.
+func try_catch(pos: Vector3, amounts: Array[float]) -> bool:
 	if state != State.WAITING:
 		return false
 	var local := global_transform.affine_inverse() * pos
@@ -61,7 +62,8 @@ func try_catch(pos: Vector3, volume: float, material: int) -> bool:
 		return false
 	if fill >= capacity * 1.15:
 		return false  # heaped full: it spills off
-	load_mix[material] += volume
+	for m in Soil.COUNT:
+		load_mix[m] += amounts[m]
 	fill = Soil.total(load_mix)
 	_update_load_visual()
 	if fill >= capacity:

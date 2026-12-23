@@ -24,6 +24,10 @@ func _process(_delta: float) -> bool:
 	_test_dug_soil_bulks_up()
 	_test_rolling_packs_it_back()
 	_test_slides_take_time()
+	_test_tipped_soil_stays_on_top()
+	_test_layers_come_off_in_order()
+	_test_layers_run_out()
+	_test_mixed_loads_make_one_layer()
 	_test_chunk_rebuilds_dont_starve()
 	if _failures == 0:
 		print("ALL TESTS PASSED")
@@ -311,6 +315,163 @@ func _test_slides_take_time() -> void:
 	_check(early < 0.5 * (t.height[edge] + 1.7), "and starts slowly")
 	_check(absf(t.soil_volume() - v0) < 1e-3, "no soil lost or gained")
 	_check(_max_slope_deg(t, false) <= Soil.SOLID_REPOSE_DEG[Soil.SAND] + 1.0, "and it ends up as stable as ever")
+	t.free()
+
+
+## The biggest difference between a column's loose thickness and that of its
+## layers, and whether any layer has less than nothing in it.
+func _layer_error(t: Node3D) -> float:
+	var worst := 0.0
+	for i in t.height.size():
+		if t.layers[i] == 0:
+			continue
+		var sum := Soil.empty()
+		for k in range(t.layers[i] + 1):
+			var mix: Array[float] = t.layer_mix(i, k)
+			for m in Soil.COUNT:
+				sum[m] += mix[m]
+				worst = maxf(worst, -mix[m])
+		var thick := 0.0
+		for m in Soil.COUNT:
+			worst = maxf(worst, absf(sum[m] - t.loose_mat[i * 4 + m]))
+			thick += sum[m] * (1.0 + Soil.SWELL[m] * (1.0 - t.compaction[i]))
+		worst = maxf(worst, absf(thick - t.loose[i]))
+	return worst
+
+
+## Clay tipped on a sand heap, clump by clump and sliding at its own speed.
+func _test_tipped_soil_stays_on_top() -> void:
+	print("clay tipped on sand stays on top of it")
+	var t := _make_terrain()
+	t.set_physics_process(false)
+	t.deposit(Vector3.ZERO, 0.5, 4.0, Soil.pure(Soil.SAND))
+	t.settle_fully()
+	var sand: PackedFloat32Array = t.height.duplicate()
+	var v0: float = t.soil_volume()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for k in 200:
+		var p := Vector3(0.4 + rng.randf_range(-0.3, 0.3), 0.0, rng.randf_range(-0.3, 0.3))
+		t.deposit(p, 0.17, 0.002, Soil.pure(Soil.CLAY))
+		t._physics_process(1.0 / 60.0)
+	t.settle_fully()
+	var clay_cols := 0
+	var on_top := 0
+	var clean := 0
+	var kept := 0
+	for i in t.height.size():
+		var clay: float = t.loose_mat[i * 4 + Soil.CLAY]
+		if clay < 0.08 or sand[i] < 0.08:
+			continue
+		clay_cols += 1
+		var top: Array[float] = t.layer_mix(i, t.layers[i])
+		on_top += 1 if top[Soil.CLAY] > 0.85 * Soil.total(top) else 0
+		var low: Array[float] = t.layer_mix(i, 0)
+		clean += 1 if low[Soil.SAND] > 0.95 * Soil.total(low) else 0
+		# The sand hasn't risen: what is above it is the clay.
+		kept += 1 if absf(t.height[i] - clay * (1.0 + Soil.SWELL[Soil.CLAY]) - sand[i]) < 0.06 else 0
+	_check(clay_cols > 20, "clay lies on the sand (%d columns)" % clay_cols)
+	_check(on_top > clay_cols * 0.95, "its surface is clay (%d)" % on_top)
+	_check(clean > clay_cols * 0.95, "with clean sand under it (%d)" % clean)
+	_check(kept > clay_cols * 0.9, "which is as high as it was (%d)" % kept)
+	_check(t.surface_material_at(Vector3(0.4, 0, 0)) == Soil.CLAY, "it counts as clay ground")
+	_check(absf(t.soil_volume() - v0 - 0.4 / (1.0 + Soil.SWELL[Soil.CLAY])) < 1e-3, "no soil lost or gained")
+	_check(_layer_error(t) < 1e-4, "the layers add up (%.6f m)" % _layer_error(t))
+	t.free()
+
+
+func _test_layers_come_off_in_order() -> void:
+	print("digging takes the top layer first")
+	for packed: float in [0.0, 0.7]:
+		var t := _make_terrain()
+		t.set_physics_process(false)
+		var at := Vector3.ZERO
+		for m: int in [Soil.SAND, Soil.CLAY, Soil.TOPSOIL]:
+			t.deposit(at, 1.5, 1.2, Soil.pure(m))
+		var i: int = t._idx(32, 32)
+		t._compact(i, packed)
+		_check(t.layers[i] == 2, "three soils, three layers")
+		var seen: Array[int] = []
+		var took := Soil.empty()
+		var had: Array[float] = t.layer_mix(i, 2)
+		var mixed := 0
+		while t.loose[i] > 0.02:
+			var mix := Soil.empty()
+			var yields: float = t._loose_yield(i, 0.02)
+			var got: Vector2 = t._remove(i, 0.02, mix)
+			if absf(got.x / (t.cell_size * t.cell_size) - yields) > 1e-5:
+				_check(false, "digging gives what it says it will")
+			for m in Soil.COUNT:
+				took[m] += mix[m]
+			var most := Soil.dominant(mix)
+			if mix[most] < 0.99 * Soil.total(mix):
+				mixed += 1
+			elif seen.is_empty() or seen[-1] != most:
+				seen.append(most)
+		_check(seen == [Soil.TOPSOIL, Soil.CLAY, Soil.SAND], "topsoil, clay, then sand (%s)" % str(seen))
+		_check(mixed <= 2, "mixed only where one gives way to the next (%d bites)" % mixed)
+		var there: float = took[Soil.TOPSOIL] / (t.cell_size * t.cell_size) / (1.0 + Soil.SWELL[Soil.TOPSOIL])
+		_check(absf(there - had[Soil.TOPSOIL]) < 1e-4, "and all of it")
+		t.free()
+
+
+func _test_layers_run_out() -> void:
+	print("more layers than a column has room for")
+	var t := _make_terrain()
+	t.set_physics_process(false)
+	var v0: float = t.soil_volume()
+	var put := 0.0
+	var i: int = t._idx(32, 32)
+	for k in 12:
+		var m: int = [Soil.SAND, Soil.CLAY, Soil.GRAVEL, Soil.TOPSOIL][k * 3 % 4]
+		t.deposit(Vector3.ZERO, 1.0, 0.3, Soil.pure(m))
+		put += 0.3 / (1.0 + Soil.SWELL[m])
+		var top: Array[float] = t.layer_mix(i, t.layers[i])
+		if top[m] < 0.99 * Soil.total(top):
+			_check(false, "%s is on top" % Soil.NAMES[m])
+	_check(t.layers[i] == t.LAYERS, "the last one is always on top")
+	_check(_layer_error(t) < 1e-4, "the layers add up (%.6f m)" % _layer_error(t))
+	t.settle_fully()
+	_check(_layer_error(t) < 1e-4, "also once it has slid (%.6f m)" % _layer_error(t))
+	_check(absf(t.soil_volume() - v0 - put) < 1e-3, "no soil lost or gained")
+	t.free()
+
+
+## A bucket of two soils, poured out as clumps.
+func _test_mixed_loads_make_one_layer() -> void:
+	print("a mixed load stays mixed")
+	var t := _make_terrain()
+	t.set_physics_process(false)
+	t.deposit(Vector3.ZERO, 1.0, 1.0, Soil.pure(Soil.SAND))
+	t.settle_fully()
+	var clumps := SoilParticles.new()
+	clumps.terrain_path = t.get_path()
+	root.add_child(clumps)
+	clumps.set_physics_process(false)
+	var poured := Soil.empty()
+	for k in 60:
+		var some: Array[float] = [0.006, 0.004, 0.0, 0.0]
+		clumps.spawn(Vector3(0.0, 1.5, 0.0), Vector3.ZERO, some, 0.3)
+		for m in Soil.COUNT:
+			poured[m] += some[m]
+	_check(clumps._count == 420, "it is in %d clumps" % clumps._count)
+	var air: Array[float] = clumps.in_flight()
+	_check(absf(air[0] - poured[0]) < 1e-5 and absf(air[1] - poured[1]) < 1e-5, "that hold all of it")
+	while clumps._count > 0:
+		clumps._step(1.0 / 60.0)
+		t._physics_process(1.0 / 60.0)
+	t.settle_fully()
+	var n := 0
+	var same := 0
+	for i in t.height.size():
+		var top: Array[float] = t.layer_mix(i, t.layers[i])
+		if t.layers[i] > 0 and Soil.total(top) > 0.05:
+			n += 1
+			same += 1 if absf(top[Soil.CLAY] / Soil.total(top) - 0.4 * 1.25 / (0.4 * 1.25 + 0.6 * 1.3)) < 0.06 else 0
+	_check(n > 20 and same > n * 0.9, "it lies on the sand as one layer of that mix (%d of %d)" % [same, n])
+	var lv: Array[float] = t.loose_volumes()
+	_check(absf(lv[0] - poured[0]) < 1e-4 and absf(lv[1] - poured[1]) < 1e-4, "and all of it is there")
+	clumps.free()
 	t.free()
 
 

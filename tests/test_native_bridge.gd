@@ -27,6 +27,8 @@ class MockSolver:
 			arr.resize(n * n)
 			scratch.set(a, arr)
 		scratch.loose_mat.resize(n * n * 4)
+		scratch.layers.resize(n * n)
+		scratch.layer_mat.resize(n * n * scratch.LAYERS * 4)
 		scratch.grass.resize(n * n)
 		scratch.sand_mask.resize(n * n)
 		scratch._slide_speed.resize(n * n)
@@ -38,8 +40,12 @@ class MockSolver:
 	func Configure(_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n) -> void:
 		pass
 
-	func Run(win: Rect2i, active: Rect2i, max_passes: int, dt: float, clock: int, h, l, m, c, t, g, o, s) -> Array:
+	func Run(win: Rect2i, active: Rect2i, max_passes: int, dt: float, clock: int, h, l, m, c, t, g, o, s, ln,
+			lm) -> Array:
 		calls += 1
+		var per: int = scratch.LAYERS * 4
+		if lm.is_empty():
+			lm.resize(ln.size() * per)
 		# Same repose angles as the terrain (Configure's job in C#).
 		scratch._tan_loose = source._tan_loose.duplicate()
 		scratch._tan_solid = source._tan_solid.duplicate()
@@ -59,6 +65,9 @@ class MockSolver:
 				scratch.sand_mask[i] = s[k]
 				for q in 4:
 					scratch.loose_mat[i * 4 + q] = m[k * 4 + q]
+				scratch.layers[i] = ln[k]
+				for q in per:
+					scratch.layer_mat[i * per + q] = lm[k * per + q]
 		var edge: int = scratch.cells + 1
 		var x0: int = 0 if win.position.x == 0 else win.position.x + 1
 		var z0: int = 0 if win.position.y == 0 else win.position.y + 1
@@ -83,6 +92,9 @@ class MockSolver:
 						or m[k * 4] != scratch.loose_mat[i * 4] or m[k * 4 + 1] != scratch.loose_mat[i * 4 + 1] \
 						or m[k * 4 + 2] != scratch.loose_mat[i * 4 + 2] or m[k * 4 + 3] != scratch.loose_mat[i * 4 + 3]:
 					changed.append(k)
+				elif ln[k] != scratch.layers[i] or lm.slice(k * per, k * per + ln[k] * 4) \
+						!= scratch.layer_mat.slice(i * per, i * per + ln[k] * 4):
+					changed.append(k)
 				h[k] = scratch.height[i]
 				l[k] = scratch.loose[i]
 				c[k] = scratch.compaction[i]
@@ -90,8 +102,11 @@ class MockSolver:
 				g[k] = scratch.grass[i]
 				for q in 4:
 					m[k * 4 + q] = scratch.loose_mat[i * 4 + q]
+				ln[k] = scratch.layers[i]
+				for q in per:
+					lm[k * per + q] = scratch.layer_mat[i * per + q]
 		# Like SettleSolver.cs: the window indices of the cells that changed.
-		return [h, l, m, c, t, g, scratch._active, win, passes, changed]
+		return [h, l, m, c, t, g, scratch._active, win, passes, changed, ln, lm]
 
 
 var _ran := false
@@ -113,6 +128,8 @@ func _scenario(t) -> void:
 	t._touch(Rect2i(29, 9, 7, 32))
 	t.deposit(Vector3(-2.0, 0, -2.0), 0.4, 1.0, Soil.pure(Soil.SAND))
 	t.deposit(Vector3(-3.3, 0, 2.5), 0.4, 0.8, Soil.pure(Soil.CLAY))
+	t.deposit(Vector3(-1.8, 0, -1.9), 0.4, 0.4, Soil.pure(Soil.CLAY))
+	t.deposit(Vector3(-1.8, 0, -2.1), 0.4, 0.2, Soil.pure(Soil.GRAVEL))
 
 
 func _make() -> Node:
@@ -155,6 +172,15 @@ func _process(_d: float) -> bool:
 		worst = maxf(worst, absf(t.height[i] - ref_t.height[i]))
 		worst = maxf(worst, absf(t.loose[i] - ref_t.loose[i]))
 	_check(worst < 1e-6, "same ground as settling directly (max difference %.7f m)" % worst)
+	var layered := 0
+	var differ := 0
+	for i in t.height.size():
+		layered += 1 if t.layers[i] > 0 else 0
+		var a: int = i * t.LAYERS * 4
+		var b: int = a + t.layers[i] * 4
+		if t.layers[i] != ref_t.layers[i] or t.layer_mat.slice(a, b) != ref_t.layer_mat.slice(a, b):
+			differ += 1
+	_check(layered > 50 and differ == 0, "and the same layers (%d of %d columns differ)" % [differ, layered])
 	_check(absf(t.soil_volume() - v0) < 1e-4, "no soil lost or gained")
 	_check(not t.is_settling(), "at rest")
 	if _failures == 0:
