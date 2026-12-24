@@ -3,9 +3,12 @@ extends RefCounted
 ## Makes a machine's sound, sample by sample, from its [EngineVoice]:
 ##
 ## - Exhaust: every cylinder's firing is a puff that rings the pipe and
-##   silencer (three resonators). No two cylinders are quite alike, which is
-##   the difference between an engine and a buzzer.
-## - Clatter: a burst of noise with each firing, and fan roar with the revs.
+##   silencer (three resonators). Most of a puff is the roar of rough, uneven
+##   burning, not a clean note, and no two are the same size or quite on time.
+##   Without that it is a buzzer, not a diesel.
+## - Clatter: the knock of each firing, and the valve gear and injectors
+##   rattling away at random all the time, ringing the engine block. And fan
+##   roar with the revs.
 ## - Hydraulics: the pump's whine follows the engine and gets louder with the
 ##   oil flow; the valves hiss, and squeal when a relief valve blows.
 ## - Soil: a low rumble when material lands.
@@ -17,7 +20,14 @@ const RATE := 22050.0
 const NOISE_SIZE := 65536
 const PUMP_SIZE := 4096
 const DRUM_HZ := 31.0  ## rollers shake at about 30 Hz
-const VOLUME := 0.55   ## of everything, before the soft clip
+## Of a firing's size and timing, how much is luck (GUESSES, until the sound was
+## as irregular as recordings of real diesels).
+const UNEVEN_SIZE := 0.4
+const UNEVEN_TIME := 0.05
+const ROAR := 0.33     ## of the burning, against the clean puff
+const RATTLE := 0.9
+const RATTLES := 14.0  ## knocks from the valve gear in one turn of the engine
+const VOLUME := 0.52   ## of everything, before the soft clip
 
 var voice := EngineVoice.new()
 var revs := EngineRevs.new()
@@ -50,6 +60,10 @@ var _cylinder := 0
 var _puff := 0.0
 var _puff_mean := 0.0
 var _knock := 0.0
+var _burst := 0.0
+var _due := 1.0      ## when the next cylinder fires, in firings
+var _grain := 0.0
+var _tick := 0.0
 var _fan := 0.0
 var _rumble := 0.0
 var _rumble2 := 0.0
@@ -59,7 +73,7 @@ var _turbo_phase := 0.0
 var _squeal_phase := 0.0
 var _drum_phase := 0.0
 var _at := 0
-var _ring := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+var _ring := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 var _coef := PackedFloat32Array()  ## gain, c1 and c2 of each resonator
 
 
@@ -96,6 +110,7 @@ func set_voice(v: EngineVoice) -> void:
 	for k in 3:
 		_add_ring(v.pipe_hz[k], v.pipe_hz[k] * 0.7)
 	_add_ring(v.knock_hz, v.knock_hz * 0.8)
+	_add_ring(v.knock_hz * 2.3, v.knock_hz * 1.6)
 
 
 ## Coefficients of a resonator at [param hz] with a peak gain of about 1.
@@ -171,6 +186,11 @@ func render(frames: int) -> PackedVector2Array:
 	var g3 := _coef[9] * voice.knock_level
 	var a3 := _coef[10]
 	var b3 := _coef[11]
+	var g4 := _coef[12] * voice.knock_level * 0.3
+	var a4 := _coef[13]
+	var b4 := _coef[14]
+	var y4 := _ring[8]
+	var z4 := _ring[9]
 	var y0 := _ring[0]
 	var z0 := _ring[1]
 	var y1 := _ring[2]
@@ -183,6 +203,12 @@ func render(frames: int) -> PackedVector2Array:
 	var puff := _puff
 	var puff_mean := _puff_mean
 	var knock := _knock
+	var burst := _burst
+	var due := _due
+	var grain := _grain
+	var tick := _tick
+	var tone := 1.0 - voice.grit * 0.35
+	var grit := voice.grit
 	var fan := _fan
 	var rumble := _rumble
 	var rumble2 := _rumble2
@@ -199,6 +225,11 @@ func render(frames: int) -> PackedVector2Array:
 	var d_shake := DRUM_HZ / RATE
 	var puff_fade := exp(-1.0 / (0.0009 * RATE))
 	var knock_fade := exp(-1.0 / (0.003 * RATE))
+	# The roar lasts through much of the stroke, and never quite stops.
+	var burst_fade := exp(-d_fire / 0.45)
+	var roar_bed := 0.22 * voice.grit
+	var rattle_odds := 1.0 - 2.0 * RATTLES * rpm / 60.0 / RATE  # of noise in -1..1
+	var tick_fade := exp(-1.0 / (0.0012 * RATE))
 	var squeal_level := _relief * _relief * 0.05
 	var drum_level := _drum * 0.6
 	for i in frames:
@@ -212,18 +243,23 @@ func render(frames: int) -> PackedVector2Array:
 		at = (at + 1) & 65535
 		var n := noise[at]
 		fire += d_fire
-		if fire >= 1.0:
-			fire -= 1.0
+		if fire >= due:
+			fire -= 1.0  # late or early, but the next is back on the beat
 			_cylinder = (_cylinder + 1) % voice.cylinders
-			var hit := _sizes[_cylinder] * (1.0 + 0.12 * n) * puff_level
+			var luck := noise[(at * 7) & 65535]
+			due = 1.0 + UNEVEN_TIME * grit * noise[(at * 5) & 65535]
+			var hit := _sizes[_cylinder] * (1.0 + UNEVEN_SIZE * grit * luck) * puff_level
 			puff += hit
-			knock += hit
+			burst += hit
+			knock += hit * (1.0 + 0.6 * grit * n)
 			if _cylinder == 0:
 				at = (at + randi() % 97) & 65535  # so the noise never repeats
+		burst *= burst_fade
+		grain += (n - grain) * 0.35
 		puff *= puff_fade
 		knock *= knock_fade
 		puff_mean += (puff - puff_mean) * 0.002
-		var push := (puff - puff_mean) * (1.0 + 0.5 * n)
+		var push := (puff - puff_mean) * tone + grain * (burst + roar_bed) * grit * ROAR
 		var y := g0 * push + a0 * y0 - b0 * z0
 		z0 = y0
 		y0 = y
@@ -233,16 +269,23 @@ func render(frames: int) -> PackedVector2Array:
 		y = g2 * push + a2 * y2 - b2 * z2
 		z2 = y2
 		y2 = y
-		y = g3 * n * knock + a3 * y3 - b3 * z3
+		tick *= tick_fade
+		if noise[(at + 20011) & 65535] > rattle_odds:
+			tick += (0.3 + absf(grain)) * puff_level
+		var hard := n * (knock + tick * RATTLE + roar_bed * puff_level)
+		y = g3 * hard + a3 * y3 - b3 * z3
 		z3 = y3
 		y3 = y
+		y = g4 * hard + a4 * y4 - b4 * z4
+		z4 = y4
+		y4 = y
 		fan += (n - fan) * 0.12
 		rumble += (n - rumble) * 0.03
 		rumble2 += (rumble - rumble2) * 0.08
 		pump_at += d_pump_at
 		if pump_at >= 4096.0:
 			pump_at -= 4096.0
-		var s := (y0 + y1 + y2) * 1.5 + y3 * 2.6 + fan * fan_level * 0.5 \
+		var s := (y0 + y1 + y2) * 1.5 + (y3 + y4) * 1.7 + fan * fan_level * 0.5 \
 				+ pump_wave[int(pump_at)] * pump_level * 0.18 + (n - last) * hiss_level * 0.09
 		last = n
 		if soil_level > 0.001:
@@ -266,6 +309,10 @@ func render(frames: int) -> PackedVector2Array:
 	_puff = puff
 	_puff_mean = puff_mean
 	_knock = knock
+	_burst = burst
+	_due = due
+	_grain = grain
+	_tick = tick
 	_fan = fan
 	_rumble = rumble
 	_rumble2 = rumble2
@@ -275,5 +322,5 @@ func render(frames: int) -> PackedVector2Array:
 	_squeal_phase = fmod(squeal, TAU)
 	_drum_phase = shake
 	_at = at
-	_ring = PackedFloat32Array([y0, z0, y1, z1, y2, z2, y3, z3])
+	_ring = PackedFloat32Array([y0, z0, y1, z1, y2, z2, y3, z3, y4, z4])
 	return _out

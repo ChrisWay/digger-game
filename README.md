@@ -503,8 +503,8 @@ is the machine you are driving:
   set and held, not driven by the levers: hard digging makes the engine sag and
   labour, and four seconds after you let go of the levers it drops to idle. The
   backhoe loader has a foot throttle instead while you drive it.
-- `MachineSynth` turns that into samples: exhaust puffs ringing the silencer,
-  combustion clatter, fan, pump whine, valve hiss, a squeal when a relief valve
+- `MachineSynth` turns that into samples: rough, uneven exhaust puffs ringing the
+  silencer, combustion knock and valve gear rattle, fan, pump whine, valve hiss, a squeal when a relief valve
   blows (a ram held at its end stop, or stalled in hard ground), the roller's
   drum and a rumble when soil lands.
 - `MachineAudio` plays it. It keeps only about 40 ms of sound waiting at 60

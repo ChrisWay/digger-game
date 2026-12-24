@@ -27,6 +27,9 @@ var fan_level := 0.3     ## fan and intake roar at working revs
 var turbo_level := 0.0   ## whistle under load
 ## How unevenly the cylinders fire, 0..1: gives small engines their putter.
 var uneven := 0.15
+## How rough the burning is, 0..1: 0 is a clean, even note, 1 like
+## recordings of real diesels.
+var grit := 1.0
 
 ## Hydraulics.
 var pump_teeth := 9.0    ## pistons or teeth passing in one turn of the engine

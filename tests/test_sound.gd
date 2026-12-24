@@ -35,6 +35,7 @@ func _process(_dt: float) -> bool:
 			m.controls_enabled = false
 		_test_revs()
 		_test_synth()
+		_test_rough()
 		_test_loads()
 		_test_settings()
 		main.active.controls_enabled = true
@@ -191,3 +192,30 @@ func _test_settings() -> void:
 	check(settings.volume == 0.0 and AudioServer.is_bus_mute(0), "all the way down is silent")
 	settings.set_volume(0.8)
 	settings.save_settings()
+
+
+## How like the last turn of the engine the next one sounds: 1 is a buzzer.
+func _sameness(x: PackedFloat32Array, cycle: float) -> float:
+	var lag := roundi(cycle)
+	var both := 0.0
+	var all := 0.0
+	for k in x.size() - lag:
+		both += x[k] * x[k + lag]
+		all += x[k] * x[k]
+	return both / all
+
+
+func _test_rough() -> void:
+	print("Roughness")
+	for m in main.machines:
+		var same := []
+		for grit: float in [0.0, 1.0]:
+			var synth = load("res://scripts/audio/machine_synth.gd").new()
+			var was: float = m.voice.grit
+			m.voice.grit = grit
+			synth.set_voice(m.voice)
+			same.append(_sameness(_sound(synth, 0.6, 0.0, 0.0), 120.0 * 22050.0 / synth.revs.rpm))
+			m.voice.grit = was
+		check(same[1] < 0.6 and same[1] < same[0] - 0.15,
+				"%s burns unevenly (%.2f alike, %.2f if it were clean)" % [m.display_name, same[1], same[0]])
+		check(same[1] > 0.1, "  but still has a beat")
