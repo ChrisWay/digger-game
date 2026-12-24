@@ -2,7 +2,7 @@ class_name GroundNoise
 extends RefCounted
 ## What a machine is doing to the ground that can be heard: steel dragged
 ## through soil, tracks or tyres rolling and things coming down hard. The machine
-## fills it in as it moves and [GroundSynth] turns it into sound.
+## fills it in as it moves and GroundSynth.cs turns it into sound.
 
 ## Slowest a bucket or a machine can come down and still be heard, m/s.
 const SOFTEST_HIT := 0.25
