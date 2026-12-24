@@ -1,8 +1,8 @@
 class_name EngineVoice
 extends RefCounted
 ## What makes one machine sound different from another: its engine, exhaust,
-## hydraulic pump and bucket. [EngineRevs] uses the engine's speeds, [GroundSynth]
-## the bucket and [MachineSynth] the rest. The cylinders and rated speeds are from
+## hydraulic pump and bucket. [EngineRevs] uses the engine's speeds, GroundSynth.cs
+## the bucket and MachineSynth.cs the rest. The cylinders and rated speeds are from
 ## data sheets; everything else is a GUESS, set by looking at the spectrum of the
 ## result.
 
