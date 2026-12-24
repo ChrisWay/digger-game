@@ -82,31 +82,25 @@ class MockSolver:
 			scratch._slide_clock = clock
 			scratch._settle_step(dt, dt * max_passes)
 			passes += 1
-		var changed := PackedInt32Array()
-		for z in win.size.y:
-			for x in w:
-				var i := (win.position.y + z) * n + win.position.x + x
-				var k := z * w + x
-				if h[k] != scratch.height[i] or l[k] != scratch.loose[i] or t[k] != scratch._tan_cell[i] \
-						or c[k] != scratch.compaction[i] or g[k] != scratch.grass[i] \
-						or m[k * 4] != scratch.loose_mat[i * 4] or m[k * 4 + 1] != scratch.loose_mat[i * 4 + 1] \
-						or m[k * 4 + 2] != scratch.loose_mat[i * 4 + 2] or m[k * 4 + 3] != scratch.loose_mat[i * 4 + 3]:
-					changed.append(k)
-				elif ln[k] != scratch.layers[i] or lm.slice(k * per, k * per + ln[k] * 4) \
-						!= scratch.layer_mat.slice(i * per, i * per + ln[k] * 4):
-					changed.append(k)
-				h[k] = scratch.height[i]
-				l[k] = scratch.loose[i]
-				c[k] = scratch.compaction[i]
-				t[k] = scratch._tan_cell[i]
-				g[k] = scratch.grass[i]
-				for q in 4:
-					m[k * 4 + q] = scratch.loose_mat[i * 4 + q]
-				ln[k] = scratch.layers[i]
-				for q in per:
-					lm[k * per + q] = scratch.layer_mat[i * per + q]
-		# Like SettleSolver.cs: the window indices of the cells that changed.
-		return [h, l, m, c, t, g, scratch._active, win, passes, changed, ln, lm]
+		# Like SettleSolver.cs: where each array changed, and what is there now.
+		var now := [[scratch.height, h, 1], [scratch.loose, l, 1], [scratch.loose_mat, m, 4], [scratch.compaction, c, 1],
+				[scratch._tan_cell, t, 1], [scratch.grass, g, 1], [scratch.layers, ln, 1], [scratch.layer_mat, lm, per]]
+		var out := [scratch._active, win, passes, w * win.size.y]
+		for a: Array in now:
+			var where := PackedInt32Array()
+			var what = a[0].slice(0, 0)
+			for z in win.size.y:
+				for x in w:
+					var i := (win.position.y + z) * n + win.position.x + x
+					var k := z * w + x
+					var count: int = scratch.layers[i] * 4 if a[2] == per else a[2]
+					for q in count:
+						if a[0][i * a[2] + q] != a[1][k * a[2] + q] or a[2] == per and q >= ln[k] * 4:
+							where.append(i * a[2] + q)
+							what.append(a[0][i * a[2] + q])
+			out.append(where)
+			out.append(what)
+		return out
 
 
 var _ran := false

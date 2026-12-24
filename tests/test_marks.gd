@@ -73,6 +73,7 @@ func _run() -> void:
 	root.add_child(main)
 	t = main.get_node("Terrain")
 	marks = main.get_node("Marks")
+	marks.budget_ms = 1000.0  # however busy the computer is
 	await _frames(5)
 	check(marks.tile_count() == 0, "a new site has no marks")
 
@@ -122,7 +123,7 @@ func _run() -> void:
 	check(_around(other, 0.08).wear > 0.1, "still there on the other track")
 	t.deposit(other, 0.35, 0.03)
 	t.settle_fully()
-	await _frames(4)
+	await _frames(12)  # moving ground is checked every 0.15 s
 	check(_around(other, 0.08).wear == 0.0, "buried")
 	t.dig(other, 0.5, 0.1)
 	await _frames(4)

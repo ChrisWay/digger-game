@@ -278,8 +278,9 @@ On a **.NET build of Godot**, settling runs in C# (`scripts/terrain/SettleCore.c
 wrapped by `SettleSolver.cs`). Each frame `DigTerrain` cuts a window out of
 its arrays around the region that is still moving, the solver runs the passes,
 and the changed part is copied back. The algorithm and arithmetic are the same
-as the GDScript `_settle_step`, so the piles come out identical. It's about 16×
-faster. It can also run the terrain with **finer cells**: tick `fine_cells` on
+as the GDScript `_settle_step`, so the piles come out identical. It's far
+faster. `ChunkCore.cs` builds the chunk meshes the same way, in place of
+`_chunk_surface`. It can also run the terrain with **finer cells**: tick `fine_cells` on
 the `Terrain` node for 6.25 cm cells instead of 12.5 cm (four times the
 columns) for crisper piles, ruts and trench walls. It is off by default: digging,
 meshing and drawing four times the columns is still too heavy for a smooth
@@ -300,9 +301,11 @@ tipper trucks. On site there's a welfare cabin by the gate, plus 14 m³ gravel
 and sand stockpiles. The stockpiles are real loose material you can load, and
 they are put back by a reset. None of the scenery is deformable.
 
-Each frame, settling (GDScript) and chunk rebuilds get a time budget
-(`settle_budget_ms`, `mesh_budget_ms`, 4 ms each). A big slump then takes a
-moment longer instead of dropping the frame rate. Each edit queues only the
+Settling gets a time budget each physics step (`settle_budget_ms`, 4 ms) and chunk
+rebuilds one each drawn frame (`mesh_budget_ms`, 3 ms). A big slump is then worked out
+in fewer, coarser passes instead of dropping the frame rate. Meshes and track marks are
+only updated once per drawn frame, however many physics steps it has, or a slow frame
+would make the next one slower still. Each edit queues only the
 chunks it touched, and the chunk that has waited longest is rebuilt first
 (nearest the camera breaks ties), so no edit waits more than a frame or two. Distant chunks don't cast shadows, and each machine's static parts are merged into one mesh per material when it is built, so a machine costs a few draw calls instead of dozens. Press `F3` for a
 timing overlay.
@@ -311,7 +314,7 @@ Settling work is kept as separate regions (a pit here, a spoil heap over
 there) rather than one rectangle spanning everything between them, and the
 regions take turns. On .NET the C# solver hands back only the cells that
 changed, and when one call costs more than its budget the next frames skip it
-and the call after does more passes. When rain or drying changes the
+and the call after covers their time too. When rain or drying changes the
 moisture, the worked area is re-checked a few rows per frame
 (`moisture_budget_ms`). Only the slopes that the new angles no longer allow
 start settling. `max_physics_steps_per_frame` is 3, so a slow frame can't
@@ -547,6 +550,7 @@ godot --headless --path . -s res://tests/test_water.gd
 godot --headless --path . -s res://tests/test_sites.gd
 godot --headless --path . -s res://tests/test_models.gd
 godot --headless --fixed-fps 60 --path . -s res://tests/test_marks.gd
+godot --headless --path . -s res://tests/test_chunk_mesh.gd
 godot --headless --path . -s res://tests/test_sound.gd
 ```
 

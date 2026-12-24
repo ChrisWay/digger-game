@@ -74,8 +74,9 @@ class Tile extends RefCounted:
 	var layer := 0
 	var data := PackedByteArray()
 	var marked := PackedByteArray()     ## 1 = marks in this cell of the ground
-	var seen := PackedFloat32Array()    ## the ground when it was last checked
 	var used := 0
+	var checked := -INF                 ## when it was last held against the ground, s
+	var row := 0                        ## where a check that ran out of time got to
 
 
 const TILE := 4.0          ## m
@@ -102,6 +103,8 @@ const LEAN := 0.483
 @export var buried_at := 0.02
 ## Time per frame for checking marks against ground that has moved, ms.
 @export var budget_ms := 0.7
+## Ground that keeps moving is checked again this often, s.
+@export var check_every := 0.15
 
 ## Smoothed time for the F3 overlay.
 var stats_ms := 0.0
@@ -116,7 +119,8 @@ var _free: Array[int] = []
 var _layers := 0
 ## Height of the ground when it was last marked, for each of its columns.
 var _ref := PackedFloat32Array()
-var _check := {}    ## tiles where the ground has moved
+var _check := {}    ## tile number -> the cells of it (on the site) where the ground has moved
+var _now := 0.0
 var _changed := {}  ## tiles to send to the graphics card
 var _clock := 0
 var _textures: Texture2DArray
@@ -360,6 +364,7 @@ func _stamp(tread: Tread, from: Vector2, along: Vector2, right: Vector2, s: floa
 			tile.used = _clock
 			_changed[number] = true
 			var data := tile.data
+			tile.data = PackedByteArray()  # one owner, or changing it copies it all
 			for z in range(maxi(z_lo, top), mini(z_hi, top + SIZE - 1) + 1):
 				var dz := z + 0.5 - o.y
 				# The part of this row inside: where t and u are both in range.
@@ -442,8 +447,6 @@ func _add_tile(number: int) -> Tile:
 	tile.used = _clock
 	tile.data.resize(SIZE * SIZE * 2)
 	tile.marked.resize(_quads * _quads)
-	for row in _quads + 1:
-		tile.seen.append_array(_ground_row(number, row))
 	_tiles[number] = tile
 	_changed[number] = true
 	_index_changed = true
@@ -459,84 +462,101 @@ func _on_ground_changed(rect: Rect2i) -> void:
 		return
 	for tz in range(maxi(rect.position.y - 1, 0) / _quads, mini(rect.end.y / _quads, _side - 1) + 1):
 		for tx in range(maxi(rect.position.x - 1, 0) / _quads, mini(rect.end.x / _quads, _side - 1) + 1):
-			if _tiles.has(tz * _side + tx):
-				_check[tz * _side + tx] = true
+			var number := tz * _side + tx
+			if _tiles.has(number):
+				# A column is a corner of the cells before it as well.
+				var part := Rect2i(rect.position - Vector2i.ONE, rect.size + Vector2i.ONE).intersection(
+						Rect2i(tx * _quads, tz * _quads, _quads, _quads))
+				if part.has_area():
+					_check[number] = part.merge(_check[number]) if _check.has(number) else part
 
 
-func _physics_process(_delta: float) -> void:
-	var t0 := Time.get_ticks_usec()
-	_check_ground(budget_ms)
-	_us += Time.get_ticks_usec() - t0
-
-
-## Wipes marks off ground that has moved, for up to [param limit_ms] (-1 = all).
+## Wipes marks off ground that has moved, for up to [param limit_ms]. Without a
+## limit (-1) it checks everything there is to check.
 func _check_ground(limit_ms: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	for number: int in _check.keys():
+		var tile: Tile = _tiles.get(number)
+		if tile and limit_ms >= 0.0 and _now - tile.checked < check_every:
+			continue
+		var part: Rect2i = _check[number]
 		_check.erase(number)
-		_check_tile(number)
-		if limit_ms >= 0.0 and Time.get_ticks_usec() - t0 > limit_ms * 1000.0:
+		if tile == null:
+			continue
+		var until := t0 + limit_ms * 1000.0 if limit_ms >= 0.0 else INF
+		var from := tile.row if limit_ms >= 0.0 and tile.row > part.position.y and tile.row < part.end.y else part.position.y
+		tile.row = _check_tile(number, tile, part, from, until)
+		if tile.row < part.end.y:  # out of time: carry on from there
+			_check[number] = part
+			return
+		tile.row = 0
+		tile.checked = _now
+		if from > part.position.y:
+			# The ground may have moved again in the rows before that.
+			_check[number] = Rect2i(part.position, Vector2i(part.size.x, from - part.position.y))
+		if Time.get_ticks_usec() > until:
 			return
 
 
-func _check_tile(number: int) -> void:
-	var tile: Tile = _tiles.get(number)
-	if tile == null:
-		return
-	var moved := PackedByteArray()
-	moved.resize(_quads + 1)
-	var v := _quads + 1
-	var now := PackedFloat32Array()
-	for row in v:
-		var line := _ground_row(number, row)
-		if line != tile.seen.slice(row * v, (row + 1) * v):
-			moved[row] = 1
-		now.append_array(line)
-	tile.seen = now
+## Checks the cells of a tile that are in [param part] (counted across the site),
+## row by row starting at [param from], until the clock says [param until]
+## (microseconds). Returns the row it got to.
+func _check_tile(number: int, tile: Tile, part: Rect2i, from: int, until: float) -> int:
 	var n := _terrain.verts_per_side
-	var first := number / _side * _quads * n + number % _side * _quads
+	var height := _terrain.height
+	var left := number % _side * _quads
+	var top := number / _side * _quads
 	var least := buried_at * 0.6
-	for z in _quads:
-		if moved[z] == 0 and moved[z + 1] == 0:
-			continue
-		for x in _quads:
-			if tile.marked[z * _quads + x] == 0:
+	for z in range(from, part.end.y):
+		var m := (z - top) * _quads - left
+		for x in range(part.position.x, part.end.x):
+			if tile.marked[m + x] == 0:
 				continue
-			var i := first + z * n + x
-			var d00 := absf(_terrain.height[i] - _ref[i])
-			var d10 := absf(_terrain.height[i + 1] - _ref[i + 1])
-			var d01 := absf(_terrain.height[i + n] - _ref[i + n])
-			var d11 := absf(_terrain.height[i + n + 1] - _ref[i + n + 1])
+			var i := z * n + x
+			var d00 := absf(height[i] - _ref[i])
+			var d10 := absf(height[i + 1] - _ref[i + 1])
+			var d01 := absf(height[i + n] - _ref[i + n])
+			var d11 := absf(height[i + n + 1] - _ref[i + n + 1])
 			if maxf(maxf(d00, d10), maxf(d01, d11)) > least:
-				_wipe(number, tile, x, z, d00, d10, d01, d11)
+				_wipe(number, tile, x - left, z - top, d00, d10, d01, d11)
+		if Time.get_ticks_usec() > until:
+			return z + 1
+	return part.end.y
 
 
 ## Wipes the marks in one cell of the ground where it has moved too far, given
 ## how far it has at the cell's corners. They end in a ragged edge.
 func _wipe(number: int, tile: Tile, qx: int, qz: int, d00: float, d10: float, d01: float, d11: float) -> void:
 	var all := minf(minf(d00, d10), minf(d01, d11)) > buried_at * 1.4
-	if all:
-		tile.marked[qz * _quads + qx] = 0
 	var per := float(INNER) / _quads
+	# Taken out while it is changed: with two owners every write would copy it.
 	var data := tile.data
-	var border := false
+	tile.data = PackedByteArray()
+	var gone := true      # nothing left in this cell
+	var touched := false
 	for z in range(ceili(qz * per - 0.5), ceili((qz + 1) * per - 0.5)):
 		var fz := (z + 0.5) / per - qz
 		var l := lerpf(d00, d01, fz)
 		var r := lerpf(d10, d11, fz)
 		for x in range(ceili(qx * per - 0.5), ceili((qx + 1) * per - 0.5)):
+			var k := ((z + BORDER) * SIZE + x + BORDER) * 2
+			if data[k] == 0 and data[k + 1] == 0:
+				continue
 			if not all:
 				var rough := (((x * 73856093) ^ (z * 19349663)) >> 5 & 255) / 255.0
 				if lerpf(l, r, (x + 0.5) / per - qx) < buried_at * (0.6 + 0.8 * rough):
+					gone = false
 					continue
-			var k := ((z + BORDER) * SIZE + x + BORDER) * 2
+			touched = true
 			data[k] = 0
 			data[k + 1] = 0
 			if x < BORDER or z < BORDER or x >= INNER - BORDER or z >= INNER - BORDER:
-				border = true
 				_wipe_copies(number, x, z)
 	tile.data = data
-	_changed[number] = true
+	if gone:
+		tile.marked[qz * _quads + qx] = 0
+	if touched:
+		_changed[number] = true
 
 
 ## Wipes a texel near the edge of a tile from the borders of the tiles next to it.
@@ -555,17 +575,14 @@ func _wipe_copies(number: int, x: int, z: int) -> void:
 				_changed[number + dz * _side + dx] = true
 
 
-func _ground_row(number: int, row: int) -> PackedFloat32Array:
-	var from := (number / _side * _quads + row) * _terrain.verts_per_side + number % _side * _quads
-	return _terrain.height.slice(from, from + _quads + 1)
-
-
 # --------------------------------------------------------------------------
 # Drawing
 # --------------------------------------------------------------------------
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
+	_now += delta
+	_check_ground(budget_ms)
 	var sent := 0
 	for number: int in _changed.keys():
 		_send(_tiles[number])
