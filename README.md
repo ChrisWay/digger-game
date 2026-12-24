@@ -396,8 +396,11 @@ speeds and joint limits are numbers in the scripts. The excavator script has
   ground holds its load in. Out of the ground, it pours off whatever its tilt
   can't hold. Dragged heel-first along the ground, the bucket pushes soil
   ahead of it in a ridge as wide as itself, clear of its next cut, and never
-  more than it sweeps through. The back of a bucket shifts only the loose soil
-  it moves through too, however much lies on top. Soil that lands on a steep
+  more than it sweeps through. The back of a bucket levels loose soil: it
+  strikes off what it moves into, heaps that up ahead of itself and packs down
+  what it rides over (`BucketSoil._push_soil`, `DigTerrain.strike_off`). Loose
+  soil under it takes the weight bit by bit as it packs
+  (`BucketSoil.rest_give`), so the machine isn't dropped and caught. Soil that lands on a steep
   side rolls to the bottom of it (`DigTerrain.roll`).
 - **Things on site are solid** (`SolidBox`, `scripts/world/solid_box.gd`).
   Machines, the dump truck, the cabin and the fence are each a handful of
