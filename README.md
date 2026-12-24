@@ -4,7 +4,7 @@ A 3D game about driving diggers (mini digger, backhoe loader, big excavator)
 and reshaping realistic, deformable ground: dig holes and trenches, build piles
 of dirt and sand, and watch the material slump the way real spoil does.
 
-Built with **Godot 4.8 .NET**: GDScript, with C# for the heavy work on the ground.
+Built with **Godot 4.8 .NET**: GDScript, with C# for the heavy work on the ground and the sound.
 
 ## Status
 
@@ -272,9 +272,9 @@ collision, so digging only updates a small shape.
 
 ### The C# part
 
-GDScript is too slow to go over every column of moving ground each frame, so those
-loops are in C#. `DigTerrain` keeps the ground in its arrays, and `SettleSolver.cs`
-is what it calls:
+GDScript is too slow to go over every column of moving ground each frame, or to work
+out every sample of sound (see [Sound](#sound)), so those loops are in C#. For the
+ground, `DigTerrain` keeps the arrays, and `SettleSolver.cs` is what it calls:
 
 - **Settling** (`SettleCore.cs`): each frame `DigTerrain` cuts a window out of its
   arrays around the region that is still moving, the solver runs the passes, and
@@ -509,14 +509,14 @@ is the machine you are driving and what it does to the ground:
   set and held, not driven by the levers: hard digging makes the engine sag and
   labour, and four seconds after you let go of the levers it drops to idle. The
   backhoe loader has a foot throttle instead while you drive it.
-- `MachineSynth` turns that into samples: rough, uneven exhaust puffs ringing the
+- `MachineSynth.cs` turns that into samples: rough, uneven exhaust puffs ringing the
   silencer, combustion knock and valve gear rattle, fan, pump whine, valve hiss,
   a squeal when a relief valve blows (a ram held at its end stop, or stalled in
   hard ground) and the roller's vibrating drum.
 - `GroundNoise` is what a machine reports about the ground: what its bucket or
   blade is scraping through and how fast, how its tracks or wheels are rolling,
   and knocks when the bucket or the whole machine comes down.
-- `GroundSynth` turns that into samples, along with soil landing and banks
+- `GroundSynth.cs` turns that into samples, along with soil landing and banks
   sliding. Loose soil is a shower of grains: sand hisses, gravel rattles, topsoil
   crumbles and clay thuds, all duller when wet. Digging is a deep growl that
   heaves as lumps tear loose, and only gravel crackles. The bucket's steel rings,
@@ -576,7 +576,7 @@ scripts/career/          Levels, unlocking, stars and saved progress
 scripts/site/            Saved free dig sites
 scripts/training/        Training lessons and their steps
 scripts/world/           Weather (rain, wetness), water and pumps, track and tyre marks, scenery
-scripts/audio/           Procedural machine and ground sound, volume and mute
+scripts/audio/           Procedural machine and ground sound (C# makes the samples), volume and mute
 scripts/ui/              HUD, help, level menu, lesson panel and control diagram
 tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
 ```

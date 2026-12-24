@@ -6,6 +6,9 @@ extends SceneTree
 
 const DT := 1.0 / 60.0
 
+var machine_synth = load("res://scripts/audio/MachineSynth.cs")
+var ground_synth = load("res://scripts/audio/GroundSynth.cs")
+
 var main: Node
 var audio
 var settings
@@ -42,17 +45,17 @@ func _process(_dt: float) -> bool:
 		_test_settings()
 		main.active.controls_enabled = true
 	elif f == 10:
-		check(audio.synth.voice == main.active.voice, "it plays the machine being driven")
-		check(not audio.synth.working, "nobody is at the levers")
+		check(audio._voiced == main.active, "it plays the machine being driven")
+		check(audio.revs._neutral > 0.0 and audio.synth.Flow == 0.0, "nobody is at the levers")
 		Input.action_press("boom_up")
 	elif f == 20:
-		check(audio.synth.working and audio.synth.flow > 0.0, "it hears a lever being pushed")
+		check(audio.revs._neutral == 0.0 and audio.synth.Flow > 0.0 and audio.synth.Rpm == audio.revs.rpm, "it hears a lever being pushed")
 		Input.action_release("boom_up")
 		var next = main.machines[2]
 		main._activate(next)
 	elif f == 60:
-		check(audio.synth.voice == main.active.voice, "changing machine changes the sound")
-		check(audio.ground.tread == main.active.treads()[0].kind and audio.ground.tread != main.machines[0].treads()[0].kind, "and what it drives on")
+		check(audio._voiced == main.active, "changing machine changes the sound")
+		check(audio.ground.Tread == main.active.treads()[0].kind and audio.ground.Tread != main.machines[0].treads()[0].kind, "and what it drives on")
 		print("In the game")
 		_start_digging()
 	elif f > 60 and _dug():
@@ -99,17 +102,26 @@ func _test_revs() -> void:
 	check(r.rpm > v.top_rpm - v.droop and r.rpm < v.top_rpm + 5.0, "steady at 5 frames a second")
 
 
-## One second of sound from a synth in a given state, mono.
-func _sound(synth, load: float, flow: float, relief: float, drum := 0.0) -> PackedFloat32Array:
-	synth.load = load
-	synth.flow = flow
-	synth.relief = relief
-	synth.drum = drum
-	synth.working = true
+## The engine [method _sound] ran last.
+var engine
+
+
+## One second of sound from a machine with [param voice] in a given state, mono.
+func _sound(voice, work: float, flow: float, relief: float, drum := 0.0) -> PackedFloat32Array:
+	var synth = machine_synth.new()
+	synth.SetVoice(voice)
+	synth.Flow = flow
+	synth.Relief = relief
+	synth.Drum = drum
+	engine = load("res://scripts/audio/engine_revs.gd").new()
+	engine.reset(voice)
 	var out := PackedFloat32Array()
 	for k in 180:
-		synth.advance(DT)
-		var part: PackedVector2Array = synth.render(367)
+		engine.step(voice, work, true, -1.0, DT)
+		synth.Rpm = engine.rpm
+		synth.Fuel = engine.fuel
+		synth.Advance(DT)
+		var part: PackedVector2Array = synth.Render(367, null)
 		if k >= 120:
 			for s in part:
 				out.append(s.x)
@@ -136,10 +148,8 @@ func _pitch(x: PackedFloat32Array, hz: float) -> float:
 func _test_synth() -> void:
 	print("Synth")
 	for m in main.machines:
-		var synth = load("res://scripts/audio/machine_synth.gd").new()
-		synth.set_voice(m.voice)
-		var quiet := _loudness(_sound(synth, 0.0, 0.0, 0.0))
-		var x := _sound(synth, 0.95, 1.0, 1.0, 1.0)
+		var quiet := _loudness(_sound(m.voice, 0.0, 0.0, 0.0))
+		var x := _sound(m.voice, 0.95, 1.0, 1.0, 1.0)
 		var loud := _loudness(x)
 		var peak := 0.0
 		var mean := 0.0
@@ -150,14 +160,17 @@ func _test_synth() -> void:
 				"%s is louder working (%.1f dB) than not (%.1f dB)" % [m.display_name, loud, quiet])
 		check(peak < 0.98 and absf(mean) < 0.02, "  without distortion (peak %.2f)" % peak)
 		# The exhaust fires once per cylinder every two turns.
-		var fire: float = synth.revs.rpm / 120.0 * m.voice.cylinders
+		var fire: float = engine.rpm / 120.0 * m.voice.cylinders
 		check(_pitch(x, fire) > 2.0 * _pitch(x, fire * 1.31), "  firing at %.0f Hz" % fire)
-	var synth = load("res://scripts/audio/machine_synth.gd").new()
-	synth.gain = 0.0
-	synth.advance(DT)
-	synth.render(367)
+	var synth = machine_synth.new()
+	synth.SetVoice(main.active.voice)
+	synth.Rpm = 2000.0
+	synth.Fuel = 1.0
+	synth.Gain = 0.0
+	synth.Advance(DT)
+	synth.Render(367, null)
 	var silent := 0.0
-	for v: Vector2 in synth.render(367):
+	for v: Vector2 in synth.Render(367, null):
 		silent = maxf(silent, absf(v.x))
 	check(silent == 0.0, "faded out is silent")
 
@@ -216,11 +229,10 @@ func _test_rough() -> void:
 	for m in main.machines:
 		var same := []
 		for grit: float in [0.0, 1.0]:
-			var synth = load("res://scripts/audio/machine_synth.gd").new()
 			var was: float = m.voice.grit
 			m.voice.grit = grit
-			synth.set_voice(m.voice)
-			same.append(_sameness(_sound(synth, 0.6, 0.0, 0.0), 120.0 * 22050.0 / synth.revs.rpm))
+			var x := _sound(m.voice, 0.6, 0.0, 0.0)
+			same.append(_sameness(x, 120.0 * 22050.0 / engine.rpm))
 			m.voice.grit = was
 		check(same[1] < 0.6 and same[1] < same[0] - 0.15,
 				"%s burns unevenly (%.2f alike, %.2f if it were clean)" % [m.display_name, same[1], same[0]])
@@ -247,9 +259,9 @@ func _start_digging() -> void:
 
 func _dug() -> bool:
 	var g = audio.ground
-	for what: Array in [["soil landing", g._landing[Soil.SAND] > 0.01], ["the truck's body booming", g._truck > 0.01],
-			["tracks rolling", g._roll[0] > 0.3], ["the bucket hitting the ground", g._thud > 0.05],
-			["the bucket scraping", Soil.total(g._scraping) > 0.05]]:
+	for what: Array in [["soil landing", g.Landing(Soil.SAND) > 0.01], ["the truck's body booming", g.Truck() > 0.01],
+			["tracks rolling", g.RollSpeed() > 0.3], ["the bucket hitting the ground", g.Thud() > 0.05],
+			["the bucket scraping", g.Scraping() > 0.05]]:
 		if what[1] and not heard.has(what[0]):
 			heard[what[0]] = true
 			check(true, "heard " + what[0])
@@ -263,14 +275,14 @@ func _dug() -> bool:
 
 ## One second of the ground while [param happens] is called every frame.
 func _ground(m, happens: Callable, wet := 0.0) -> PackedFloat32Array:
-	var g = load("res://scripts/audio/ground_synth.gd").new()
-	g.set_voice(m.voice, m.treads())
-	g.wet = wet
+	var g = ground_synth.new()
+	g.SetVoice(m.voice, m.treads()[0].kind, m.treads()[0].pitch)
+	g.Wet = wet
 	var out := PackedFloat32Array()
 	for k in 90:
 		happens.call(g)
-		g.advance(DT)
-		var part: PackedFloat32Array = g.render(367)
+		g.Advance(DT)
+		var part: PackedFloat32Array = g.Render(367)
 		if k >= 30:
 			out.append_array(part)
 	return out
@@ -316,25 +328,25 @@ func _test_soils() -> void:
 	var names := ["topsoil", "clay", "sand", "gravel"]
 	var bright := []
 	for k in Soil.COUNT:
-		var land := func(g) -> void: g.soil_landed(_some(k, 0.002), 1.0, 0.0)
+		var land := func(g) -> void: g.SoilLanded(_some(k, 0.002), 1.0, 0.0)
 		var x := _ground(m, land)
 		bright.append(_bright(x))
 		var loud := _loudness(x)
 		check(loud > -32.0 and loud < -10.0, "%s lands at %.1f dB, brightness %.2f" % [names[k], loud, bright[k]])
 		check(_bright(_ground(m, land, 1.0)) < bright[k], "  and is duller wet")
-		var slow := _loudness(_ground(m, func(g) -> void: g.scrape = _some(k, 0.1)))
-		var fast := _loudness(_ground(m, func(g) -> void: g.scrape = _some(k, 0.9)))
+		var slow := _loudness(_ground(m, func(g) -> void: g.Scrape = _some(k, 0.1)))
+		var fast := _loudness(_ground(m, func(g) -> void: g.Scrape = _some(k, 0.9)))
 		check(fast > slow + 3.0, "  scraped fast it is louder (%.1f dB) than slowly (%.1f dB)" % [fast, slow])
 	check(bright[Soil.CLAY] < bright[Soil.TOPSOIL] and bright[Soil.TOPSOIL] < bright[Soil.GRAVEL]
 			and bright[Soil.GRAVEL] < bright[Soil.SAND], "clay is dullest, then topsoil, gravel and sand")
 	for k in Soil.COUNT:
-		var cut := _crackle(_ground(m, func(g) -> void: g.scrape = _some(k, 0.8)))
+		var cut := _crackle(_ground(m, func(g) -> void: g.Scrape = _some(k, 0.8)))
 		check(cut > 5.0 if k == Soil.GRAVEL else cut < 4.0,
 				"digging %s %s (%.1f)" % [names[k], "crackles" if k == Soil.GRAVEL else "doesn't crackle like paper", cut])
 	var tip := _some(Soil.TOPSOIL, 0.002)
-	check(_loudness(_ground(m, func(g) -> void: g.soil_landed(tip, 1.0, 1.0)))
-			> _loudness(_ground(m, func(g) -> void: g.soil_landed(tip, 1.0, 0.0))) + 3.0, "an empty truck booms")
-	var slide := _loudness(_ground(m, func(g) -> void: g.soil_slid(0.02, Soil.SAND, 1.0)))
+	check(_loudness(_ground(m, func(g) -> void: g.SoilLanded(tip, 1.0, 1.0)))
+			> _loudness(_ground(m, func(g) -> void: g.SoilLanded(tip, 1.0, 0.0))) + 3.0, "an empty truck booms")
+	var slide := _loudness(_ground(m, func(g) -> void: g.SoilSlid(0.02, Soil.SAND, 1.0)))
 	check(slide > -35.0, "a bank slides at %.1f dB" % slide)
 	var at: Vector3 = main.active.global_position
 	audio.machine = main.active
@@ -344,19 +356,19 @@ func _test_soils() -> void:
 func _test_treads() -> void:
 	print("Tracks, tyres and drum")
 	for m in main.machines:
-		var x := _ground(m, func(g) -> void: g.rolling = [1.4, 1.4] as Array[float])
+		var x := _ground(m, func(g) -> void: g.Rolling = [1.4, 1.4] as Array[float])
 		check(_loudness(x) > -36.0 and _loudness(x) < -10.0, "%s rolls at %.1f dB" % [m.display_name, _loudness(x)])
-	var g = load("res://scripts/audio/ground_synth.gd").new()
-	check(not g.active(), "nothing going on is silent")
-	g.knock(1.0)
-	g.scrape = _some(Soil.GRAVEL, 1.0)
-	g.advance(DT)
+	var g = ground_synth.new()
+	check(not g.Active(), "nothing going on is silent")
+	g.Knock(1.0)
+	g.Scrape = _some(Soil.GRAVEL, 1.0)
+	g.Advance(DT)
 	var peak := 0.0
-	for v in g.render(1000):
+	for v in g.Render(1000):
 		peak = maxf(peak, absf(v))
 	check(peak > 0.2, "a knock can be heard (%.2f)" % peak)
-	g.scrape = Soil.empty()
+	g.Scrape = Soil.empty()
 	for k in 180:
-		g.advance(DT)
-		g.render(367)
-	check(not g.active(), "and dies away")
+		g.Advance(DT)
+		g.Render(367)
+	check(not g.Active(), "and dies away")
