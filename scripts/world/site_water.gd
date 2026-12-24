@@ -659,16 +659,16 @@ func _feed_tile(t: int, dt: float) -> void:
 func _soak(x: int, z: int, d: float) -> float:
 	var v := z * _ratio * _terrain.verts_per_side + x * _ratio
 	var film := SOAK_FILM if d < WET and not raining else 0.0
-	if _terrain.grass[v] == 1:
+	var cover := _terrain.cover(v)
+	if cover.x == 1.0:
 		return SOAK_GRASS
-	var spoil := _terrain.loose[v]
-	if spoil > 0.5:
-		return maxf(SOAK_HEAP * (1.0 - _terrain.compaction[v]), film)
-	return maxf(SOAK[_terrain.material_at(v, _terrain.height[v] - spoil - 0.01)], film)
+	if cover.y > 0.5:
+		return maxf(SOAK_HEAP * (1.0 - cover.z), film)
+	return maxf(SOAK[int(cover.w)], film)
 
 
 func _is_grass(x: int, z: int) -> bool:
-	return _terrain.grass[z * _ratio * _terrain.verts_per_side + x * _ratio] == 1
+	return _terrain.cover(z * _ratio * _terrain.verts_per_side + x * _ratio).x == 1.0
 
 
 ## Follows water downhill from a column to where it joins standing water or
@@ -778,14 +778,14 @@ func _freshen(t: int) -> void:
 		return
 	_stale[t] = 0
 	bed_changed = true
-	var ground := _terrain.height
-	var v := _terrain.verts_per_side
 	var x0 := (t % _side) * TILE
 	var z0 := (t / _side) * TILE
-	for z in range(z0, z0 + TILE):
-		var i := z * cells + x0
+	var v := TILE * _ratio
+	var ground := _terrain.heights(Rect2i(x0 * _ratio, z0 * _ratio, v, v))
+	for z in TILE:
+		var i := (z0 + z) * cells + x0
 		if _ratio == 2:
-			var a := z * 2 * v + x0 * 2
+			var a := z * 2 * v
 			var b := a + v
 			for k in TILE:
 				bed[i] = (ground[a] + ground[a + 1] + ground[b] + ground[b + 1]) * 0.25
@@ -796,7 +796,7 @@ func _freshen(t: int) -> void:
 		for k in TILE:
 			var sum := 0.0
 			for q in _ratio:
-				var a := (z * _ratio + q) * v + (x0 + k) * _ratio
+				var a := (z * _ratio + q) * v + k * _ratio
 				for p in _ratio:
 					sum += ground[a + p]
 			bed[i] = sum / (_ratio * _ratio)
@@ -814,14 +814,8 @@ func _freshen_around(t: int) -> void:
 
 ## Whether any of the grass in a tile is gone.
 func _has_bare(t: int) -> bool:
-	var v := _terrain.verts_per_side
 	var span := TILE * _ratio
-	var x0 := (t % _side) * span
-	var z0 := (t / _side) * span
-	for z in range(z0, z0 + span):
-		if _terrain.grass.slice(z * v + x0, z * v + x0 + span).has(0):
-			return true
-	return false
+	return not _terrain.all_grass(Rect2i((t % _side) * span, (t / _side) * span, span, span))
 
 
 # --------------------------------------------------------------------------

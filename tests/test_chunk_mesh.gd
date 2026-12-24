@@ -26,7 +26,7 @@ func _process(_d: float) -> bool:
 	t.chunk_cells = 16
 	root.add_child(t)
 	_dig_and_tip(t)
-	for step: int in t.LOD_STEPS:
+	for step: int in t.chunks.LOD_STEPS:
 		_check_shape(t, step)
 	_check_soil(t)
 	if _failures == 0:
@@ -44,7 +44,7 @@ func _dig_and_tip(t) -> void:
 	t.deposit(Vector3(3.9, 0, -3.9), 0.8, 0.6, [1.0, 2.0, 0.0, 1.0] as Array[float])
 	t.settle_fully()
 	for z in range(50, 60):
-		t.height[t._idx(10, z)] += 1.0
+		t._ground.SetValue("height", t._idx(10, z), t._ground.Value("height", t._idx(10, z)) + 1.0)
 
 
 func _check_shape(t, step: int) -> void:
@@ -56,7 +56,7 @@ func _check_shape(t, step: int) -> void:
 	var sizes := true
 	for cz in cpc:
 		for cx in cpc:
-			var s: Array = t._chunk_surface(cx, cz, step, true)
+			var s: Array = t._ground.ChunkMesh(cz * cpc + cx, step, true)
 			var verts: PackedVector3Array = s[0]
 			for k in 4:
 				sizes = sizes and s[k].size() == cv * cv + 4 * cv
@@ -65,17 +65,17 @@ func _check_shape(t, step: int) -> void:
 				for lx in cv:
 					var x: int = cx * t.chunk_cells + lx * step
 					var z: int = cz * t.chunk_cells + lz * step
-					var at := Vector3((x - t.cells * 0.5) * t.cell_size, t.height[t._idx(x, z)],
+					var at := Vector3((x - t.cells * 0.5) * t.cell_size, t._ground.Value("height", t._idx(x, z)),
 							(z - t.cells * 0.5) * t.cell_size)
 					off = maxf(off, verts[lz * cv + lx].distance_to(at))
-					var along: float = t.height[t._idx(maxi(x - step, 0), z)] - t.height[t._idx(mini(x + step, t.cells), z)]
-					var down: float = t.height[t._idx(x, maxi(z - step, 0))] - t.height[t._idx(x, mini(z + step, t.cells))]
+					var along: float = t._ground.Value("height", t._idx(maxi(x - step, 0), z)) - t._ground.Value("height", t._idx(mini(x + step, t.cells), z))
+					var down: float = t._ground.Value("height", t._idx(x, maxi(z - step, 0))) - t._ground.Value("height", t._idx(x, mini(z + step, t.cells)))
 					turned = maxf(turned, s[1][lz * cv + lx].distance_to(
 							Vector3(along, 2.0 * t.cell_size * step, down).normalized()))
 			# The skirt hangs straight down from the edges, in the colours of the edge.
 			for side in 4:
 				for e in cv:
-					var from: int = t._edge_vertex(side, e, cv)
+					var from: int = t.chunks._edge_vertex(side, e, cv)
 					var k: int = cv * cv + side * cv + e
 					var hang := verts[from] - verts[k]
 					skirt = skirt and is_zero_approx(hang.x) and is_zero_approx(hang.z) and hang.y > 0.3 \
@@ -90,7 +90,7 @@ func _check_shape(t, step: int) -> void:
 func _look(t, x: int, z: int) -> Dictionary:
 	var c := Vector2i(x, z) / int(t.chunk_cells)
 	var cv: int = t.chunk_cells + 1
-	var s: Array = t._chunk_surface(c.x, c.y, 1, true)
+	var s: Array = t._ground.ChunkMesh(c.y * int(t.cells / t.chunk_cells) + c.x, 1, true)
 	var k: int = (z - c.y * t.chunk_cells) * cv + x - c.x * t.chunk_cells
 	return {"colour": s[2][k], "lumps": s[3][k].x, "free": s[3][k].y, "spoil": s[4],
 			"pixel": Color8(s[5][k * 4], s[5][k * 4 + 1], s[5][k * 4 + 2], s[5][k * 4 + 3])}
@@ -107,18 +107,14 @@ func _check_soil(t) -> void:
 	# Set by hand, so what is on top is known exactly.
 	var i: int = t._idx(50, 40)
 	var put := func(pile: Array) -> void:
-		t._take_top(i, INF, Soil.empty())
-		t.loose[i] = 0.0
-		t.grass[i] = 0
+		t._ground.Remove(i, t._ground.Value("loose", i))
 		for p: Array in pile:
 			var add := Soil.empty()
 			add[p[0]] = p[1]
-			t._put_on_top(i, add)
-			t.loose[i] += p[1]
-		t.height[i] = t.orig[i] + t.loose[i]
+			t._ground.Put(i, PackedFloat64Array(add))
 	put.call([])
 	var bare := _look(t, 50, 40)
-	_check(_like(bare.colour, Soil.COLOR_SOLID[t.material_at(i, t.orig[i] - 0.01)]) and bare.free == 0.0,
+	_check(_like(bare.colour, Soil.COLOR_SOLID[t._ground.NativeAt(i, t._ground.Value("orig", i) - 0.01)]) and bare.free == 0.0,
 			"bare ground shows what it is made of")
 	put.call([[Soil.SAND, 0.3], [Soil.CLAY, 0.2]])
 	var clay := _look(t, 50, 40)
@@ -130,7 +126,7 @@ func _check_soil(t) -> void:
 	var part: Color = Soil.COLOR_LOOSE[Soil.SAND].lerp(Soil.COLOR_LOOSE[Soil.CLAY], 0.02 / t.COVER_DEPTH)
 	_check(_like(skim, part), "a skim of it only tints the sand")
 	put.call([[Soil.SAND, 0.3]])
-	t.compaction[i] = 1.0
+	t._ground.SetValue("compaction", i, 1.0)
 	var rolled := _look(t, 50, 40)
 	_check(rolled.free == 0.0 and rolled.colour.get_luminance() < Soil.COLOR_LOOSE[Soil.SAND].get_luminance() * 0.9,
 			"rolled sand is darker and firm")

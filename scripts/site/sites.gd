@@ -105,7 +105,9 @@ func latest() -> int:
 
 
 ## Saves [param things] (name -> state) in [param slot] in the background.
-## Nothing in it may change afterwards, so it has to hold copies.
+## Nothing in it may change afterwards, so it has to hold copies. A state can also
+## be a Callable that returns it, for what takes long: that is called in the
+## background.
 func save_site(slot: int, about: Dictionary, things: Dictionary) -> void:
 	finish_writing()
 	# The menu shows it as saved at once.
@@ -190,6 +192,9 @@ func _read_block(f: FileAccess) -> PackedByteArray:
 
 ## Runs on a background thread.
 func _write(to: String, about: Dictionary, things: Dictionary) -> void:
+	for id: String in things:
+		if things[id] is Callable:
+			things[id] = things[id].call()
 	var raw := var_to_bytes(things)
 	about.size = raw.size()
 	var head := var_to_bytes(about)

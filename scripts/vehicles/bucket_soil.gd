@@ -357,19 +357,22 @@ func _push_soil(xf: Transform3D, was: Transform3D, terrain: DigTerrain, delta: f
 	var corner := terrain.to_global(Vector3(-0.5, 0.0, -0.5) * terrain.cells * terrain.cell_size)
 	var before := Underside.new(was, _profile)
 	var sunk := maxf(-moved.y, 0.0)
-	var columns: Array[Vector2i] = []
+	var heights := terrain.heights(rect)
+	var k := -1
+	var columns := PackedInt32Array()
 	var down_to := PackedFloat32Array()
 	var most := PackedFloat32Array()
 	var pack := PackedFloat32Array()
 	for z in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
+			k += 1
 			var p := Vector2(corner.x + x * terrain.cell_size, corner.z + z * terrain.cell_size)
 			var y := now.over(p, half, margin) - CLEARANCE
-			if terrain.height[terrain._idx(x, z)] + corner.y < y - 0.005:
+			if heights[k] + corner.y < y - 0.005:
 				continue
 			var y_was := before.over(p, half, margin) - CLEARANCE
 			var drop := now.top - y if y_was == INF else maxf(y_was - y, 0.0)
-			columns.append(Vector2i(x, z))
+			columns.append(terrain._idx(x, z))
 			down_to.append(y)
 			most.append(drop * part)
 			# What it slides over packs less than what it is pressed down on.

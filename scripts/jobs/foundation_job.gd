@@ -19,8 +19,8 @@ var level := 0.0
 func _survey() -> void:
 	_cells = _cells_in_rect(global_position, size)
 	var avg := 0.0
-	for i in _cells:
-		avg += terrain.orig[i]
+	for h in terrain.read("orig", _cells):
+		avg += h
 	level = avg / maxf(_cells.size(), 1) - depth
 
 
@@ -48,8 +48,7 @@ func clean_goal() -> String:
 func _measure() -> float:
 	var ok := 0
 	_over = 0
-	for i in _cells:
-		var h := terrain.height[i]
+	for h in terrain.read("height", _cells):
 		if h <= level + tolerance:
 			ok += 1
 		if h < level - overdig_limit:

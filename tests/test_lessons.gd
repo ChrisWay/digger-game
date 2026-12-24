@@ -46,7 +46,7 @@ func _physics_process(dt: float) -> bool:
 	if f == 3:
 		career = main.get_node("Career")
 		t = main.get_node("Terrain")
-		ground = [t.height.duplicate(), t.loose_mat.duplicate(), t.compaction.duplicate()]
+		ground = [t.read_all("height"), t.read_all("loose_mat"), t.read_all("compaction")]
 		career.save_path = "user://test_career_%d.cfg" % OS.get_process_id()
 		career.load_progress()
 		main.get_node("Sites").dir = "user://test_lessons_%d" % OS.get_process_id()  # not the player's
@@ -493,13 +493,11 @@ func _check_progress() -> void:
 	# Free dig: jobs can be done for fun without touching progress.
 	main.free_dig()
 	check(career.current == null and main.job_board.level_name == "", "back in free dig")
-	check(t.height == ground[0] and t.loose_mat == ground[1] and t.compaction == ground[2],
+	check(t.read_all("height") == ground[0] and t.read_all("loose_mat") == ground[1] and t.read_all("compaction") == ground[2],
 			"with the ground exactly as it started")
 	var stale := 0
-	var shown: Array = t._chunk_shapes.map(func(s): return s.map_data)
-	t._rebuild_all()
-	for k in shown.size():
-		if shown[k] != t._chunk_shapes[k].map_data:
+	for k in t.chunks._shapes.size():
+		if t.chunks._shapes[k].map_data != t._ground.ChunkHeights(k):
 			stale += 1
 	check(stale == 0, "and drawn that way (%d stale chunks)" % stale)
 	var pad = career.level("pad")

@@ -135,7 +135,7 @@ func _ready() -> void:
 	_half = _terrain.get_half_extent()
 	_side = ceili(_half * 2.0 / TILE)
 	_quads = roundi(TILE / _terrain.cell_size)
-	_ref = _terrain.height.duplicate()
+	_ref = _terrain.read_all("height")
 	_grow(16)
 	_send_index()
 	var origin := Vector2(_terrain.global_position.x, _terrain.global_position.z)
@@ -202,7 +202,7 @@ func wipe_all() -> void:
 	_check.clear()
 	_changed.clear()
 	_index_changed = true
-	_ref = _terrain.height.duplicate()
+	_ref = _terrain.read_all("height")
 
 
 func save_state() -> Dictionary:
@@ -310,8 +310,8 @@ func _ground_under(world: Vector3, clear := CLEAR) -> Vector2:
 		return Vector2.ZERO
 	if world.y - _terrain.get_height_at(world) > clear:
 		return Vector2.ZERO
-	var i := _terrain._idx(roundi(p.x / _terrain.cell_size), roundi(p.y / _terrain.cell_size))
-	var soft := clampf(_terrain.loose[i] / 0.1, 0.0, 1.0) * (1.0 - _terrain.compaction[i])
+	var cover := _terrain.cover_at(world)
+	var soft := clampf(cover.y / 0.1, 0.0, 1.0) * (1.0 - cover.z)
 	var wet := _terrain.moisture
 	if _terrain.water and _terrain.water.depth_at(world) > 0.0:
 		wet = 1.0
@@ -423,10 +423,16 @@ func _flag(tile: Tile, x0: int, x1: int, z: int) -> void:
 ## The marks being made (in texels) belong to the ground as it is now.
 func _note_ground(x_lo: int, z_lo: int, x_hi: int, z_hi: int) -> void:
 	var per := float(_quads) / INNER
-	var n := _terrain.verts_per_side
-	for z in range(int(z_lo * per), mini(int(z_hi * per) + 2, n)):
-		for i in range(z * n + int(x_lo * per), z * n + mini(int(x_hi * per) + 2, n)):
-			_ref[i] = _terrain.height[i]
+	var from := Vector2i(int(x_lo * per), int(z_lo * per))
+	var rect := _terrain._clip(Rect2i(from, Vector2i(int(x_hi * per), int(z_hi * per)) + Vector2i.ONE * 2 - from))
+	var k := 0
+	var now := _terrain.heights(rect)
+	for z in range(rect.position.y, rect.end.y):
+		var i := _terrain._idx(rect.position.x, z)
+		for x in rect.size.x:
+			_ref[i] = now[k]
+			i += 1
+			k += 1
 
 
 func _add_tile(number: int) -> Tile:
@@ -503,7 +509,9 @@ func _check_ground(limit_ms: float) -> void:
 ## (microseconds). Returns the row it got to.
 func _check_tile(number: int, tile: Tile, part: Rect2i, from: int, until: float) -> int:
 	var n := _terrain.verts_per_side
-	var height := _terrain.height
+	# Each cell has a column at its four corners.
+	var now := _terrain.heights(Rect2i(part.position.x, from, part.size.x + 1, part.end.y - from + 1))
+	var w := part.size.x + 1
 	var left := number % _side * _quads
 	var top := number / _side * _quads
 	var least := buried_at * 0.6
@@ -513,10 +521,11 @@ func _check_tile(number: int, tile: Tile, part: Rect2i, from: int, until: float)
 			if tile.marked[m + x] == 0:
 				continue
 			var i := z * n + x
-			var d00 := absf(height[i] - _ref[i])
-			var d10 := absf(height[i + 1] - _ref[i + 1])
-			var d01 := absf(height[i + n] - _ref[i + n])
-			var d11 := absf(height[i + n + 1] - _ref[i + n + 1])
+			var k := (z - from) * w + x - part.position.x
+			var d00 := absf(now[k] - _ref[i])
+			var d10 := absf(now[k + 1] - _ref[i + 1])
+			var d01 := absf(now[k + w] - _ref[i + n])
+			var d11 := absf(now[k + w + 1] - _ref[i + n + 1])
 			if maxf(maxf(d00, d10), maxf(d01, d11)) > least:
 				_wipe(number, tile, x - left, z - top, d00, d10, d01, d11)
 		if Time.get_ticks_usec() > until:
@@ -643,7 +652,7 @@ func _grow(count: int) -> void:
 
 func _materials() -> Array[ShaderMaterial]:
 	var out: Array[ShaderMaterial] = []
-	for m: Material in [_terrain.terrain_material, _terrain._clod_material]:
+	for m: Material in [_terrain.terrain_material, _terrain.chunks.clod_material]:
 		if m is ShaderMaterial:
 			out.append(m)
 	return out

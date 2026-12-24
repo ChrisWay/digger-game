@@ -133,17 +133,6 @@ func _flat_distance(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
-## Loose soil in [param cells] (m^3), of one [param material] or of any.
-func _loose_in(cells: PackedInt32Array, material := -1) -> float:
-	var sum := 0.0
-	for i in cells:
-		if material < 0:
-			sum += terrain.loose[i]
-		else:
-			sum += terrain.loose_mat[i * 4 + material] * (1.0 + Soil.SWELL[material])
-	return sum * terrain.cell_size * terrain.cell_size
-
-
 # --- markers ------------------------------------------------------------
 
 func _clear_marker() -> void:

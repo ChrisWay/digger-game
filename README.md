@@ -273,19 +273,21 @@ collision, so digging only updates a small shape.
 ### The C# part
 
 GDScript is too slow to go over every column of moving ground each frame, or to work
-out every sample of sound (see [Sound](#sound)), so those loops are in C#. For the
-ground, `DigTerrain` keeps the arrays, and `SettleSolver.cs` is what it calls:
+out every sample of sound (see [Sound](#sound)), so those loops are in C#. The ground
+itself is kept there too. `DigTerrain` is what the rest of the game talks to, and it
+passes everything on to `Ground.cs`, which has the parts:
 
-- **Settling** (`SettleCore.cs`): each frame `DigTerrain` cuts a window out of its
-  arrays around the region that is still moving, the solver runs the passes, and
-  the columns that changed are copied back.
-- **Chunk meshes** (`ChunkCore.cs`), from the rows of ground each chunk needs.
-- **The starting landscape**, for all million columns.
+- `SoilGrid.cs`: the columns and their layers of loose soil.
+- `Digging.cs`: digging, tipping, and pressing on the ground.
+- `SettleCore.cs`: the settling passes. `SettleQueue.cs` decides where, and how many
+  fit in a frame.
+- `ChunkCore.cs`: the chunks' meshes. `ChunkQueue.cs` knows which have to be redrawn.
+  `terrain_chunks.gd` (`TerrainChunks`) puts them on screen, and has the collision.
+- `GroundCopy.cs` and `GroundFile.cs`: resetting and saving.
 
-Digging and tipping are still GDScript. They and the settling both work on the
-layers of loose soil, so those few functions exist in both languages: change
-`_take_top`, `_put_on_top` and what they use in `dig_terrain.gd` together with
-the same ones in `SettleCore.cs`.
+Scripts can ask for one place (`get_height_at`, `cover_at`) or for many columns at once
+(`heights`, `read`). Each call copies what it returns, so ask for many at once instead
+of one by one.
 
 Tick `fine_cells` on the `Terrain` node for 6.25 cm cells instead of 12.5 cm (four
 times the columns), which gives crisper piles, ruts and trench walls. It is off by
@@ -312,9 +314,8 @@ timing overlay.
 
 Settling work is kept as separate regions (a pit here, a spoil heap over
 there) rather than one rectangle spanning everything between them, and the
-regions take turns. The C# solver hands back only the cells that
-changed, and when one call costs more than its budget the next frames skip it
-and the call after covers their time too. When rain or drying changes the
+regions take turns. When settling costs more than its budget, the next frames skip it
+and the one after covers their time too. When rain or drying changes the
 moisture, the worked area is re-checked a few rows per frame
 (`moisture_budget_ms`). Only the slopes that the new angles no longer allow
 start settling. `max_physics_steps_per_frame` is 3, so a slow frame can't
@@ -324,7 +325,7 @@ The F3 overlay shows:
 - frame, process and physics time, and how many physics steps ran that frame;
 - machine and soil clump time;
 - settling time, passes, regions and cells;
-- rain re-check time and the cells the C# solver copied back;
+- rain re-check time;
 - mesh rebuilds;
 - track marks: time and tiles;
 - water: time, tiles moving, and how fast it runs compared with real time.
@@ -551,10 +552,10 @@ test say what it checks, and how to run it alone.
 They need the C# part built first: open the project in Godot once, or run
 `godot --headless --path . --import` and `dotnet build DiggerGame.csproj`.
 
-The settling has plain .NET tests as well, which `run_all.sh` includes. The first command writes a plot of ground
-to a file, and the second settles it and checks that it comes to rest with every
-slope gentle enough, that no soil is lost, and that small moving windows
-give the same ground as the whole plot at once:
+Digging and settling have plain .NET tests as well, which `run_all.sh` includes. The first
+command writes a plot of ground to a file. The second settles it and checks that it comes
+to rest with every slope gentle enough, then digs and tips all over it, and checks that no
+soil is made or lost:
 
 ```sh
 godot --headless --path . -s res://tests/make_settle_fixture.gd -- /tmp/settle_fixture.bin
@@ -571,7 +572,7 @@ project.godot            Godot project settings
 scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
 scripts/main.gd          Active machine, camera modes, resets, starting levels, opening and saving sites
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
-scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# for settling and meshes
+scripts/terrain/         Deformable terrain, soil clumps in flight, dust, and the ground itself in C#
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
 shaders/                 Ground, track marks, clods, dust and water
 scripts/camera/          Follow / cab / free camera
@@ -583,7 +584,7 @@ scripts/training/        Training lessons and their steps
 scripts/world/           Weather (rain, wetness), water and pumps, track and tyre marks, scenery
 scripts/audio/           Procedural machine and ground sound (C# makes the samples), volume and mute
 scripts/ui/              HUD, help, level menu, lesson panel and control diagram
-tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
+tests/                   Headless tests (tests/csharp: .NET tests for digging and settling)
 ```
 
 ## Ideas for next steps

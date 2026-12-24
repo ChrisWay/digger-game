@@ -120,7 +120,7 @@ func _physics_process(_dt: float) -> bool:
 	for z in range(-24, 25):
 		for x in range(-24, 25):
 			var g: Vector2 = t._world_to_grid(sand)
-			t.sand_mask[t._idx(roundi(g.x) + x, roundi(g.y) + z)] = 1
+			t._ground.SetValue("sand_mask", t._idx(roundi(g.x) + x, roundi(g.y) + z), 1)
 	var ys: float = t.get_height_at(sand)
 	pit(sand, 3.0, ys - 1.0)
 	w.pour(spot, 2.0, 0.5)
@@ -208,9 +208,9 @@ func find_ground() -> Vector3:
 				var s := p + Vector3(q % 7 - 3, 0, q / 7 - 3)
 				var g: Vector2 = t._world_to_grid(s)
 				var i: int = t._idx(roundi(g.x), roundi(g.y))
-				fits = fits and t.sand_mask[i] == 0 and t.grass[i] == 1
-				lo = minf(lo, t.height[i])
-				hi = maxf(hi, t.height[i])
+				fits = fits and t._ground.Value("sand_mask", i) == 0 and t._ground.Value("grass", i) == 1
+				lo = minf(lo, t._ground.Value("height", i))
+				hi = maxf(hi, t._ground.Value("height", i))
 			if fits and hi - lo < 0.4:
 				return p
 	push_error("no such ground")

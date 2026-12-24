@@ -15,6 +15,7 @@ var menu
 var folder := "user://test_sites_%d" % OS.get_process_id()
 var failures := 0
 var was := {}
+var fresh: PackedFloat32Array  ## the ground as the game starts
 
 
 func _initialize() -> void:
@@ -42,6 +43,7 @@ func _new_game() -> void:
 	main.get_node("Career").load_progress()
 	sites.dir = folder
 	await _frames(3)
+	fresh = t.read_all("height")
 
 
 func _frames(n: int) -> void:
@@ -57,7 +59,7 @@ func _machine(id: String):
 func _look() -> Dictionary:
 	var out := {"moisture": t.moisture, "volume": t.soil_volume()}
 	for a: String in GROUND:
-		out[a] = t.get(a).duplicate()
+		out[a] = t.read_all(a)
 	out.layer_mat = t.save_state().layer_mat
 	for m in main.machines:
 		out[m.name] = m.save_state()
@@ -119,9 +121,8 @@ func _run() -> void:
 	main.free_dig()
 	_compare(_look(), "new game")
 	var meshes_ok := true
-	for c in t._chunk_shapes.size():
-		var cpc: int = t.cells / t.chunk_cells
-		meshes_ok = meshes_ok and t._chunk_shapes[c].map_data == t._chunk_heights(c % cpc, c / cpc)
+	for c in t.chunks._shapes.size():
+		meshes_ok = meshes_ok and t.chunks._shapes[c].map_data == t._ground.ChunkHeights(c)
 	check(meshes_ok, "collision matches the ground everywhere")
 	await _frames(240)
 	var now := _look()
@@ -135,12 +136,12 @@ func _run() -> void:
 			"the excavator still holds itself up on its bucket")
 	check(_machine("Roller").tipped_over, "the roller is still on its side")
 	main.reset_site()
-	check(t.height == t._saved.height and t.orig == t._saved.orig, "a reset gives the starting ground")
+	check(t.read_all("height") == fresh and t.read_all("orig") == was.orig, "a reset gives the starting ground")
 	main._since_save = 0.0  # keep the file as it is, for later
 
 	print("slots")
 	main.open_site(2)
-	check(t.height == t._saved.height and t.moisture == 0.0 and not main.get_node("Weather").raining,
+	check(t.read_all("height") == fresh and t.moisture == 0.0 and not main.get_node("Weather").raining,
 			"another slot is a new, dry site")
 	var first_was := FileAccess.get_md5(sites.path(0))
 	await _frames(2)
@@ -161,11 +162,11 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	check(sites.info(2).saved > saved_at, "it is saved every so often")
-	var h: PackedFloat32Array = t.height.duplicate()
+	var h: PackedFloat32Array = t.read_all("height")
 	_f5()
-	check(t.height == h, "F5 asks first")
+	check(t.read_all("height") == h, "F5 asks first")
 	_f5()
-	check(t.height == t._saved.height, "and then clears the ground")
+	check(t.read_all("height") == fresh, "and then clears the ground")
 	menu.open(2)
 	menu._on_clear()
 	check(sites.used(2), "clearing a slot asks first")
@@ -213,9 +214,9 @@ func _run() -> void:
 	things["Something removed since"] = {"a": 1}
 	sites.save_site(1, sites.info(0), things)
 	main.open_site(1)
-	check(sites.open_slot == 1 and t.height == was.height, "a file without newer things opens")
+	check(sites.open_slot == 1 and t.read_all("height") == was.height, "a file without newer things opens")
 	check(not _machine("Roller").tipped_over, "and those start as new")
-	check(t.layers == was.layers and t.layers.count(0) < t.layers.size() - 50, "with its soil in layers")
+	check(t.read_all("layers") == was.layers and was.layers.count(0) < was.layers.size() - 50, "with its soil in layers")
 	var rows: PackedFloat32Array = things.Terrain.layer_mat
 	things.Terrain.layer_mat = rows.slice(4)
 	check(not t.fits(things.Terrain), "but not if some of them are missing")
@@ -223,7 +224,7 @@ func _run() -> void:
 	things.Terrain.erase("layer_mat")
 	sites.save_site(1, sites.info(0), things)
 	main.open_site(1)
-	check(sites.open_slot == 1 and t.loose_mat == was.loose_mat and t.layers.count(0) == t.layers.size(),
+	check(sites.open_slot == 1 and t.read_all("loose_mat") == was.loose_mat and t.read_all("layers").count(0) == t.read_all("layers").size(),
 			"so does one from before soil had layers, with it all mixed")
 	var cut := good.slice(0, good.size() / 2)
 	_refuses(cut, "half a file")
@@ -281,9 +282,9 @@ func _refuses(bytes: PackedByteArray, what: String) -> void:
 	f.store_buffer(bytes)
 	f.close()
 	sites.refresh()
-	var ground: PackedFloat32Array = t.height
+	var ground: PackedFloat32Array = t.read_all("height")
 	main.open_site(3)
-	check(sites.problem(3) != "" and sites.open_slot == 1 and t.height == ground and menu.is_open(),
+	check(sites.problem(3) != "" and sites.open_slot == 1 and t.read_all("height") == ground and menu.is_open(),
 			"refuses %s: %s" % [what, sites.problem(3)])
 	check(FileAccess.get_file_as_bytes(sites.path(3)) == bytes and sites.latest() != 3, "and leaves it alone")
 	menu.close()

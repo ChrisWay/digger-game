@@ -46,14 +46,11 @@ func _make_terrain(native: int = Soil.CLAY) -> Node3D:
 	t.sand_top = 0.0
 	t.sand_bottom = 100.0
 	t.gravel_depth = 100.0
-	t._update_repose()  # the C# solver has its own copy of these
-	for i in t.height.size():
-		t.height[i] = 0.0
-		t.orig[i] = 0.0
-		t.loose[i] = 0.0
-		t.sand_mask[i] = 1 if native == Soil.SAND else 0
-		t._update_cell_tan(i)
-	t.loose_mat.fill(0.0)
+	t._configure()  # the C# part has its own copy of these
+	for i in t.verts_per_side * t.verts_per_side:
+		t._ground.SetValue("height", i, 0.0)
+		t._ground.SetValue("orig", i, 0.0)
+		t._ground.SetValue("sand_mask", i, 1 if native == Soil.SAND else 0)
 	return t
 
 
@@ -72,9 +69,9 @@ func _max_slope_deg(t: Node3D, only_loose: bool) -> float:
 		for x in n - 1:
 			var a := z * n + x
 			var b := a + 1
-			if only_loose and t.loose[a] < 1e-4 and t.loose[b] < 1e-4:
+			if only_loose and t._ground.Value("loose", a) < 1e-4 and t._ground.Value("loose", b) < 1e-4:
 				continue
-			var s := rad_to_deg(atan(absf(t.height[a] - t.height[b]) / t.cell_size))
+			var s := rad_to_deg(atan(absf(t._ground.Value("height", a) - t._ground.Value("height", b)) / t.cell_size))
 			worst = maxf(worst, s)
 	return worst
 
@@ -83,8 +80,8 @@ func _box_trench(t: Node3D, depth: float) -> void:
 	var n: int = t.verts_per_side
 	for z in range(28, 36):
 		for x in range(28, 36):
-			t.height[z * n + x] = -depth
-	t._touch(Rect2i(28, 28, 8, 8))
+			t._ground.SetValue("height", z * n + x, -depth)
+	t._ground.Touch(Rect2i(28, 28, 8, 8))
 
 
 func _test_volume_conserved() -> void:
@@ -167,10 +164,10 @@ func _test_undercut_wall_collapses() -> void:
 	# A 2 m tall vertical step of native clay.
 	for z in n:
 		for x in range(0, 32):
-			t.height[z * n + x] = 2.0
-			t.orig[z * n + x] = 2.0
+			t._ground.SetValue("height", z * n + x, 2.0)
+			t._ground.SetValue("orig", z * n + x, 2.0)
 	var v0: float = t.soil_volume()
-	t._touch(Rect2i(0, 0, n, n))
+	t._ground.Touch(Rect2i(0, 0, n, n))
 	t.settle_fully()
 	var s := _max_slope_deg(t, false)
 	var v1: float = t.soil_volume()
@@ -211,11 +208,11 @@ func _fill_bank(compacted: float) -> Node3D:
 	for z in range(24, 40):
 		for x in range(24, 40):
 			var i := z * n + x
-			t.height[i] += 0.6
-			t.loose[i] += 0.6
-			t.loose_mat[i * 4 + Soil.CLAY] += 0.6 / (1.0 + Soil.SWELL[Soil.CLAY])
-			t._compact(i, compacted)
-	t._touch(Rect2i(23, 23, 18, 18))
+			t._ground.SetValue("height", i, t._ground.Value("height", i) + 0.6)
+			t._ground.SetValue("loose", i, t._ground.Value("loose", i) + 0.6)
+			t._ground.SetValue("loose_mat", i * 4 + Soil.CLAY, t._ground.Value("loose_mat", i * 4 + Soil.CLAY) + 0.6 / (1.0 + Soil.SWELL[Soil.CLAY]))
+			t._ground.Compact(i, compacted)
+	t._ground.Touch(Rect2i(23, 23, 18, 18))
 	return t
 
 
@@ -294,8 +291,8 @@ func _test_slides_take_time() -> void:
 	var n: int = t.verts_per_side
 	for z in range(26, 38):
 		for x in range(26, 38):
-			t.height[z * n + x] = -1.7
-	t._touch(Rect2i(26, 26, 12, 12))
+			t._ground.SetValue("height", z * n + x, -1.7)
+	t._ground.Touch(Rect2i(26, 26, 12, 12))
 	var v0: float = t.soil_volume()
 	var mid := 32 * n + 32
 	var edge := 32 * n + 26
@@ -306,13 +303,13 @@ func _test_slides_take_time() -> void:
 		t._physics_process(1.0 / 60.0)
 		frames += 1
 		if frames == 12:
-			early = t.height[edge] + 1.7
-		if half == 0 and t.height[mid] > -1.6:
+			early = t._ground.Value("height", edge) + 1.7
+		if half == 0 and t._ground.Value("height", mid) > -1.6:
 			half = frames
 	var secs := frames / 60.0
 	_check(secs > 1.0 and secs < 4.0, "a 1.7 m sand pit caves in over %.1f s" % secs)
 	_check(half > 12, "it reaches the middle after %.2f s" % (half / 60.0))
-	_check(early < 0.5 * (t.height[edge] + 1.7), "and starts slowly")
+	_check(early < 0.5 * (t._ground.Value("height", edge) + 1.7), "and starts slowly")
 	_check(absf(t.soil_volume() - v0) < 1e-3, "no soil lost or gained")
 	_check(_max_slope_deg(t, false) <= Soil.SOLID_REPOSE_DEG[Soil.SAND] + 1.0, "and it ends up as stable as ever")
 	t.free()
@@ -322,20 +319,20 @@ func _test_slides_take_time() -> void:
 ## layers, and whether any layer has less than nothing in it.
 func _layer_error(t: Node3D) -> float:
 	var worst := 0.0
-	for i in t.height.size():
-		if t.layers[i] == 0:
+	for i in t.verts_per_side * t.verts_per_side:
+		if t._ground.Value("layers", i) == 0:
 			continue
 		var sum := Soil.empty()
-		for k in range(t.layers[i] + 1):
+		for k in range(int(t._ground.Value("layers", i)) + 1):
 			var mix: Array[float] = t.layer_mix(i, k)
 			for m in Soil.COUNT:
 				sum[m] += mix[m]
 				worst = maxf(worst, -mix[m])
 		var thick := 0.0
 		for m in Soil.COUNT:
-			worst = maxf(worst, absf(sum[m] - t.loose_mat[i * 4 + m]))
-			thick += sum[m] * (1.0 + Soil.SWELL[m] * (1.0 - t.compaction[i]))
-		worst = maxf(worst, absf(thick - t.loose[i]))
+			worst = maxf(worst, absf(sum[m] - t._ground.Value("loose_mat", i * 4 + m)))
+			thick += sum[m] * (1.0 + Soil.SWELL[m] * (1.0 - t._ground.Value("compaction", i)))
+		worst = maxf(worst, absf(thick - t._ground.Value("loose", i)))
 	return worst
 
 
@@ -346,7 +343,7 @@ func _test_tipped_soil_stays_on_top() -> void:
 	t.set_physics_process(false)
 	t.deposit(Vector3.ZERO, 0.5, 4.0, Soil.pure(Soil.SAND))
 	t.settle_fully()
-	var sand: PackedFloat32Array = t.height.duplicate()
+	var sand: PackedFloat32Array = t.read_all("height")
 	var v0: float = t.soil_volume()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
@@ -359,17 +356,17 @@ func _test_tipped_soil_stays_on_top() -> void:
 	var on_top := 0
 	var clean := 0
 	var kept := 0
-	for i in t.height.size():
-		var clay: float = t.loose_mat[i * 4 + Soil.CLAY]
+	for i in t.verts_per_side * t.verts_per_side:
+		var clay: float = t._ground.Value("loose_mat", i * 4 + Soil.CLAY)
 		if clay < 0.08 or sand[i] < 0.08:
 			continue
 		clay_cols += 1
-		var top: Array[float] = t.layer_mix(i, t.layers[i])
+		var top: Array[float] = t.layer_mix(i, t._ground.Value("layers", i))
 		on_top += 1 if top[Soil.CLAY] > 0.85 * Soil.total(top) else 0
 		var low: Array[float] = t.layer_mix(i, 0)
 		clean += 1 if low[Soil.SAND] > 0.95 * Soil.total(low) else 0
 		# The sand hasn't risen: what is above it is the clay.
-		kept += 1 if absf(t.height[i] - clay * (1.0 + Soil.SWELL[Soil.CLAY]) - sand[i]) < 0.06 else 0
+		kept += 1 if absf(t._ground.Value("height", i) - clay * (1.0 + Soil.SWELL[Soil.CLAY]) - sand[i]) < 0.06 else 0
 	_check(clay_cols > 20, "clay lies on the sand (%d columns)" % clay_cols)
 	_check(on_top > clay_cols * 0.95, "its surface is clay (%d)" % on_top)
 	_check(clean > clay_cols * 0.95, "with clean sand under it (%d)" % clean)
@@ -389,17 +386,16 @@ func _test_layers_come_off_in_order() -> void:
 		for m: int in [Soil.SAND, Soil.CLAY, Soil.TOPSOIL]:
 			t.deposit(at, 1.5, 1.2, Soil.pure(m))
 		var i: int = t._idx(32, 32)
-		t._compact(i, packed)
-		_check(t.layers[i] == 2, "three soils, three layers")
+		t._ground.Compact(i, packed)
+		_check(t._ground.Value("layers", i) == 2, "three soils, three layers")
 		var seen: Array[int] = []
 		var took := Soil.empty()
 		var had: Array[float] = t.layer_mix(i, 2)
 		var mixed := 0
-		while t.loose[i] > 0.02:
-			var mix := Soil.empty()
-			var yields: float = t._loose_yield(i, 0.02)
-			var got: Vector2 = t._remove(i, 0.02, mix)
-			if absf(got.x / (t.cell_size * t.cell_size) - yields) > 1e-5:
+		while t._ground.Value("loose", i) > 0.02:
+			var yields: float = t._ground.LooseYield(i, 0.02)
+			var mix: Array[float] = t._amounts(t._ground.Remove(i, 0.02))
+			if absf(Soil.total(mix) - yields) > 1e-5:
 				_check(false, "digging gives what it says it will")
 			for m in Soil.COUNT:
 				took[m] += mix[m]
@@ -410,7 +406,7 @@ func _test_layers_come_off_in_order() -> void:
 				seen.append(most)
 		_check(seen == [Soil.TOPSOIL, Soil.CLAY, Soil.SAND], "topsoil, clay, then sand (%s)" % str(seen))
 		_check(mixed <= 2, "mixed only where one gives way to the next (%d bites)" % mixed)
-		var there: float = took[Soil.TOPSOIL] / (t.cell_size * t.cell_size) / (1.0 + Soil.SWELL[Soil.TOPSOIL])
+		var there: float = took[Soil.TOPSOIL] / (1.0 + Soil.SWELL[Soil.TOPSOIL])
 		_check(absf(there - had[Soil.TOPSOIL]) < 1e-4, "and all of it")
 		t.free()
 
@@ -426,10 +422,10 @@ func _test_layers_run_out() -> void:
 		var m: int = [Soil.SAND, Soil.CLAY, Soil.GRAVEL, Soil.TOPSOIL][k * 3 % 4]
 		t.deposit(Vector3.ZERO, 1.0, 0.3, Soil.pure(m))
 		put += 0.3 / (1.0 + Soil.SWELL[m])
-		var top: Array[float] = t.layer_mix(i, t.layers[i])
+		var top: Array[float] = t.layer_mix(i, t._ground.Value("layers", i))
 		if top[m] < 0.99 * Soil.total(top):
 			_check(false, "%s is on top" % Soil.NAMES[m])
-	_check(t.layers[i] == t.LAYERS, "the last one is always on top")
+	_check(t._ground.Value("layers", i) == t.LAYERS, "the last one is always on top")
 	_check(_layer_error(t) < 1e-4, "the layers add up (%.6f m)" % _layer_error(t))
 	t.settle_fully()
 	_check(_layer_error(t) < 1e-4, "also once it has slid (%.6f m)" % _layer_error(t))
@@ -463,9 +459,9 @@ func _test_mixed_loads_make_one_layer() -> void:
 	t.settle_fully()
 	var n := 0
 	var same := 0
-	for i in t.height.size():
-		var top: Array[float] = t.layer_mix(i, t.layers[i])
-		if t.layers[i] > 0 and Soil.total(top) > 0.05:
+	for i in t.verts_per_side * t.verts_per_side:
+		var top: Array[float] = t.layer_mix(i, t._ground.Value("layers", i))
+		if t._ground.Value("layers", i) > 0 and Soil.total(top) > 0.05:
 			n += 1
 			same += 1 if absf(top[Soil.CLAY] / Soil.total(top) - 0.4 * 1.25 / (0.4 * 1.25 + 0.6 * 1.3)) < 0.06 else 0
 	_check(n > 20 and same > n * 0.9, "it lies on the sand as one layer of that mix (%d of %d)" % [same, n])
@@ -481,21 +477,18 @@ func _test_mixed_loads_make_one_layer() -> void:
 func _test_chunk_rebuilds_dont_starve() -> void:
 	print("chunk rebuilds don't starve")
 	var t := _make_terrain()
-	t._flush_dirty()
+	t.chunks.flush()
 	var max_wait := 0
 	var rebuilt_far := 0
 	for frame in 20:
 		t.deposit(Vector3(-3.0, 0.0, -3.0), 0.3, 0.001)
 		t.deposit(Vector3(3.0, 0.0, 3.0), 0.3, 0.001)
 		var far := 15  # chunk index of the (+3, +3) corner in a 4x4 grid
-		var was_pending: bool = t._pending.has(far)
-		t._flush_dirty(0.0)  # a zero budget still rebuilds exactly one chunk
-		if was_pending and not t._pending.has(far):
+		var was: Mesh = t.chunks._chunks[far].mesh
+		t.chunks.flush(0.0)  # a zero budget still rebuilds exactly one chunk
+		if t.chunks._chunks[far].mesh != was:
 			rebuilt_far += 1
-		var oldest: int = t._frame
-		for c in t._pending:
-			oldest = mini(oldest, t._pending[c])
-		max_wait = maxi(max_wait, t._frame - oldest)
+		max_wait = maxi(max_wait, t.chunks.waiting().y)
 	_check(max_wait <= 2, "oldest dirty chunk waited at most %d frames" % max_wait)
 	_check(rebuilt_far >= 5, "far spot rebuilt %d times in 20 frames" % rebuilt_far)
 	t.queue_free()

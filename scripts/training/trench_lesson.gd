@@ -24,8 +24,8 @@ func _build_markers() -> void:
 	_centre = _at(0.09, 2.55)
 	_cells = _cells_in_rect(_centre, SIZE)
 	var sum := 0.0
-	for i in _cells:
-		sum += terrain.height[i]
+	for y in terrain.read("height", _cells):
+		sum += y
 	_level = sum / maxf(_cells.size(), 1) - DEPTH
 	_over = 0
 	var h := SIZE * 0.5
@@ -52,10 +52,10 @@ func clean_goal() -> String:
 func _share_at(above: float) -> float:
 	var ok := 0
 	_over = 0
-	for i in _cells:
-		if terrain.height[i] <= _level + TOLERANCE + above:
+	for h in terrain.read("height", _cells):
+		if h <= _level + TOLERANCE + above:
 			ok += 1
-		if terrain.height[i] < _level - TOO_DEEP:
+		if h < _level - TOO_DEEP:
 			_over += 1
 	return float(ok) / maxf(_cells.size(), 1)
 

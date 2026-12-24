@@ -36,8 +36,10 @@ func detail() -> String:
 
 func _measure() -> float:
 	var ok := 0
-	for i in _cells:
-		if terrain.loose[i] < 0.02 or terrain.compaction[i] >= target:
+	var loose := terrain.read("loose", _cells)
+	var compaction := terrain.read("compaction", _cells)
+	for k in _cells.size():
+		if loose[k] < 0.02 or compaction[k] >= target:
 			ok += 1
 	return float(ok) / maxf(_cells.size() * 0.95, 1.0)
 

@@ -64,7 +64,7 @@ func _physics_process(_dt: float) -> bool:
 		t.settle_fully()
 		probe = r.global_position + fwd * 5.0
 		v0 = t.soil_volume()
-		loose0 = t.loose[t._idx(roundi(t._world_to_grid(probe).x), roundi(t._world_to_grid(probe).y))]
+		loose0 = t._ground.Value("loose", t._idx(roundi(t._world_to_grid(probe).x), roundi(t._world_to_grid(probe).y)))
 		h0 = t.get_height_at(probe)
 		print("roller compaction")
 		check(t.compaction_at(probe) < 0.01, "fresh fill is uncompacted")

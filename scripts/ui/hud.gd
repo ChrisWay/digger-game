@@ -106,13 +106,14 @@ func _update_stats() -> void:
 	if p:
 		_clump_ms = lerpf(_clump_ms, p.stats_us / 1000.0, 0.1)
 		p.stats_us = 0
-	var a: Rect2i = _terrain._active
+	var settling := _terrain.settling_now()
+	var waiting := _terrain.chunks.waiting()
 	var water := _terrain.water
 	_stats.text = """Frame %.1f ms (%d FPS)   process %.1f ms   draw calls %d
 Physics %.1f ms per step, %d steps this frame
 Machines %.2f ms   soil clumps %.2f ms (%d in flight)   per frame
 Settling (%.2f cm cells): %.2f ms, %d passes, now %d x %d, %d regions, %d cells
-Rain/drying re-check %.2f ms   cells copied back %d
+Rain/drying re-check %.2f ms
 Terrain meshes: %.2f ms per frame, %d chunks rebuilt, %d waiting (oldest %d frames)
 Water: %.2f ms, drawing %.2f ms, %d tiles moving of %d, at %d%% speed
 Track marks: %.2f ms, %d tiles""" % [
@@ -122,10 +123,9 @@ Track marks: %.2f ms, %d tiles""" % [
 		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, steps,
 		_mach_ms, _clump_ms, p._count if p else 0,
 		_terrain.cell_size * 100.0,
-		_terrain.stats_settle_ms, _terrain.stats_passes, a.size.x, a.size.y,
-		_terrain._regions.size() + (1 if a.has_area() else 0), _terrain.settling_cells(),
-		_terrain.stats_moisture_ms, _terrain.stats_cells_copied,
-		_terrain.stats_mesh_ms, _terrain.stats_chunks, _terrain._pending.size(), _terrain.stats_wait,
+		_terrain.stats_settle_ms, _terrain.stats_passes, settling.x, settling.y, settling.z, settling.w,
+		_terrain.stats_moisture_ms,
+		_terrain.chunks.stats_ms, _terrain.chunks.stats_rebuilt, waiting.x, waiting.y,
 		water.stats_ms if water else 0.0, water.stats_draw_ms if water else 0.0,
 		water._awake.size() if water else 0, water.wet_tiles().size() if water else 0,
 		roundi(water.stats_rate * 100.0) if water else 0,

@@ -43,8 +43,8 @@ func put(x: float, blade: float) -> void:
 	var g: Vector2 = t._world_to_grid(Vector3(x, 0, 0))
 	for z in range(int(g.y) - 60, int(g.y) + 60):
 		for i in range(z * n + int(g.x) - 40, z * n + int(g.x) + 40):
-			t.height[i] = 0.0
-			t.orig[i] = 0.0
+			t._ground.SetValue("height", i, 0.0)
+			t._ground.SetValue("orig", i, 0.0)
 	d.teleport(Vector3(x, 0, 0), 0.0)
 	d.blade_height = blade
 	d._apply_joints()
@@ -101,10 +101,10 @@ func _physics_process(_dt: float) -> bool:
 				t.settle_fully()
 			if sf == 90:  # the tracks have settled into what fell round them
 				t.settle_fully()
-				before = t.height.duplicate()
+				before = t.read_all("height")
 				loudest = 0.0
 			if sf == 150:
-				check(loudest == 0.0 and t.height == before, "standing still under a heap moves nothing")
+				check(loudest == 0.0 and t.read_all("height") == before, "standing still under a heap moves nothing")
 				next()
 	if case < 3:
 		return false

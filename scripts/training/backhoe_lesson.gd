@@ -33,7 +33,7 @@ func _make_steps() -> Array[LessonStep]:
 				func() -> float: return 1.0 if (machine as BackhoeLoader).braced() else (0.5 if machine.get("rear_mode") else 0.0))
 				.with_hint("The machine has to be standing still to swivel."),
 	]
-	out.append_array(_dig_cycle(_bay, BAY_RADIUS * 0.8, 0.6, func() -> float: return _loose_in(_cells), 0.06, 0.35, "the bay"))
+	out.append_array(_dig_cycle(_bay, BAY_RADIUS * 0.8, 0.6, func() -> float: return terrain.loose_volume(_cells), 0.06, 0.35, "the bay"))
 	out.append(LessonStep.new("Tuck the arm in", "Fold up before you drive: raise the boom ({boom_up}), pull the stick in ({stick_in}) and curl the bucket ({bucket_curl}).",
 			["boom_up", "stick_in", "bucket_curl"],
 			func() -> float: return minf(inverse_lerp(0.0, 42.0, machine.get("boom")), inverse_lerp(-85.0, -130.0, machine.get("stick")))))

@@ -81,7 +81,7 @@ func _run() -> void:
 	var m = _machine("MiniDigger")
 	m.teleport(Vector3(-30.0, 0.0, -30.0), 0.4)
 	await _frames(5)
-	var before: PackedFloat32Array = t.height.duplicate()
+	var before: PackedFloat32Array = t.read_all("height")
 	var from: Vector3 = m.global_position
 	var x0: Transform3D = m.global_transform
 	await _drive(m, ["drive_forward"], 240)
@@ -99,7 +99,7 @@ func _run() -> void:
 	var a: Vector3 = from + side + fwd * 0.1
 	var bars := _bars(a, a + fwd * pitch * 10.0)
 	check(absi(bars - 10) <= 1, "one bar for each pad: %d in ten pads' length" % bars)
-	check(t.height == before, "the ground itself hasn't moved")
+	check(t.read_all("height") == before, "the ground itself hasn't moved")
 	var spot: Vector3 = from + side + fwd * gone * 0.4
 	var once: float = _around(spot, 0.1).wear
 	await _drive(m, ["drive_back"], 240)
@@ -196,7 +196,7 @@ func _run() -> void:
 		tread.lift()
 		for k in 1100:
 			var p := Vector3(-55.0 + k * 0.1, 0.0, -60.0 + lane * 4.0)
-			p.y = t.height[t._idx(roundi((p.x + 64.0) * 8.0), roundi((p.z + 64.0) * 8.0))]
+			p.y = t._ground.Value("height", t._idx(roundi((p.x + 64.0) * 8.0), roundi((p.z + 64.0) * 8.0)))
 			marks.roll(tread, Transform3D(Basis(Vector3.UP, -PI * 0.5), p))
 			rolls += 1
 	print("       %.0f us for each 10 cm" % (float(Time.get_ticks_usec() - t0) / rolls))

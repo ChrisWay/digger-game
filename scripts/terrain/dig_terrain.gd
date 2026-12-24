@@ -7,10 +7,9 @@ extends Node3D
 ## broken down by material, sitting on top of *undisturbed* native ground.
 ##
 ## - Native ground is layered: topsoil over clay, with pockets of sand and
-##   gravel deeper down (see [method material_at]). What you dig out depends
-##   on how deep you go.
+##   gravel deeper down. What you dig out depends on how deep you go.
 ## - Loose material lies in layers, in the order it was tipped (see
-##   [member layers]): clay on a sand heap stays on top of the sand.
+##   [method layer_mix]): clay on a sand heap stays on top of the sand.
 ## - Loose material slumps until no slope exceeds its angle of repose, which
 ##   depends on what it's made of (see [Soil]). Sand spreads wide and flat,
 ##   clay spoil stands steeper.
@@ -24,14 +23,25 @@ extends Node3D
 ## - All operations conserve the amount of soil per material (measured as the
 ##   room it takes up undisturbed, see [method soil_volume]).
 ##
-## The heavy loops are in C# (SettleSolver.cs): settling, building the chunks'
-## meshes and the starting landscape. So the game needs a .NET build of Godot.
+## This is what the rest of the game talks to. The columns themselves are kept in
+## C#, and all the work on them is done there (Ground.cs), so the game needs a .NET
+## build of Godot. [TerrainChunks] draws them.
 ##
-## Rendering is split into chunks so only the touched part of the mesh is
-## rebuilt. Chunks far from the camera are drawn at lower detail (with skirts
-## hiding the seams). Each chunk has its own HeightMapShape3D for collision.
+## A column is known by its number, [code]z * verts_per_side + x[/code]. The names
+## of what is kept about each one, for [method read]:
+## [codeblock]
+## height      total surface height, m
+## loose       how much of that is loose material, m
+## loose_mat   loose material by material, [i * 4 + m], as the thickness it had in
+##             the ground
+## layers      layers of it on top of the lowest one, 0 to LAYERS
+## compaction  how well it has been rolled, 0..1. Compacted fill stands steeper,
+##             doesn't rut, and takes up no more room than it did in the ground
+## grass       1 = untouched topsoil (drawn green)
+## orig        original surface height
+## sand_mask   1 = this column has a sand pocket
+## [/codeblock]
 
-signal terrain_changed
 ## The ground in [param rect] (in vertices) has moved: dug, tipped on, pressed
 ## or slid.
 signal ground_changed(rect: Rect2i)
@@ -54,8 +64,8 @@ signal soil_slid(pos: Vector3, drop: float, material: int)
 		moisture = clampf(v, 0.0, 1.0)
 		if terrain_material is ShaderMaterial:
 			(terrain_material as ShaderMaterial).set_shader_parameter("wetness", moisture)
-		if _clod_material:
-			_clod_material.set_shader_parameter("wetness", moisture)
+		if chunks and chunks.clod_material:
+			chunks.clod_material.set_shader_parameter("wetness", moisture)
 		if absf(moisture - _applied_moisture) >= 0.04 or (moisture != _applied_moisture and (moisture == 0.0 or moisture == 1.0)):
 			_apply_moisture()
 ## Topsoil thickness, metres.
@@ -116,142 +126,74 @@ const SINK_SHARE := 0.75
 var water: SiteWater
 ## What has been driven over it. Set by [GroundMarks].
 var marks: GroundMarks
+## Draws the ground.
+var chunks: TerrainChunks
 
 var verts_per_side: int
-var height := PackedFloat32Array() ## total surface height per vertex
-var loose := PackedFloat32Array()  ## loose material thickness per vertex
-## Loose material per vertex by material, [i * 4 + m], as the thickness it had
-## in the ground. It takes up more room than that while loose:
-## [code]loose[i][/code] is always the sum of
-## [code]loose_mat[i * 4 + m] * (1 + SWELL[m] * (1 - compaction[i]))[/code].
-var loose_mat := PackedFloat32Array()
-## Layers of loose material in each column on top of the lowest one, 0 to
-## [constant LAYERS]. What was tipped last is on top.
-var layers := PackedByteArray()
-## What each of those layers is made of, [(i * LAYERS + k) * 4 + m] with k = 0
-## the lowest of them, measured like [member loose_mat]. That has the whole
-## column, so the lowest layer is what is left of it after all of these. Only
-## the first [code]layers[i][/code] of a column mean anything.
-var layer_mat := PackedFloat32Array()
-var grass := PackedByteArray()     ## 1 = untouched topsoil (drawn green)
-## How well the loose material in each column has been rolled, 0..1.
-## Compacted fill stands steeper, doesn't rut, and takes up no more room than
-## it did in the ground.
-var compaction := PackedFloat32Array()
-var orig := PackedFloat32Array()   ## original surface height (for strata)
-var sand_mask := PackedByteArray() ## 1 = this column has a sand pocket
 
-var _tan_cell := PackedFloat32Array() ## loose repose tan per vertex (from its mix)
-var _tan_loose: Array[float] = []
-var _tan_solid: Array[float] = []
-var _tan_solid_min := 0.0
-var _applied_moisture := 0.0
-var _moist_sweep := Rect2i()  ## region still to re-check after a moisture change
-var _moist_row := 0
-var _moist_again := false
-var _disturbed := Rect2i()  ## everything touched since the last reset
-var _saved := {}           ## the ground as of save_ground()
-var _changed := {}         ## chunks that have changed since then
-var _active := Rect2i()        ## region being settled now (empty = at rest)
-## Other regions still settling. Far-apart work (a pit here, a spoil heap
-## over there, rain loosening slopes all over the site) stays in separate
-## rects instead of one rect spanning everything between them.
-var _regions: Array[Rect2i] = []
-var _chunks: Array[MeshInstance3D] = []
-var _chunk_lod := PackedInt32Array()     ## detail level each chunk is built at
-var _lod_indices: Array[PackedInt32Array] = []
-var _chunk_shapes: Array[HeightMapShape3D] = []
-var _body: StaticBody3D
-## The soil of each chunk near the camera, for the shaders: one layer a chunk.
-var _soil_tex: Texture2DArray  ## colour, and grass cover in alpha
-var _lump_tex: Texture2DArray  ## lumpiness and looseness (see [constant Soil.LUMPS])
-var _height_tex: Texture2DArray
-var _clods := {}  ## chunk index -> its MultiMeshInstance3D
-var _clod_scatter: MultiMesh
-var _clod_material: ShaderMaterial
-var _lod_timer := 0.0
-var _noise: FastNoiseLite
-var _relief: FastNoiseLite
-var _slide_clock := 0  ## frames settled, for the solver to tell what is still sliding
-var _cell_us := 0.4  ## smoothed time one settling pass takes per cell
-var _settle_rest := 0     ## frames to go without settling
-var _settle_owed := 0.0   ## time since the last settling (s)
-var _settle_turns := 1    ## regions that got a turn then
-## Settles the ground and builds the chunks' meshes (SettleSolver.cs).
-var _solver: Object
 ## Smoothed timings for the F3 overlay.
 var stats_settle_ms := 0.0
-var stats_mesh_ms := 0.0
 var stats_passes := 0
-var stats_chunks := 0
-var stats_wait := 0  ## frames the oldest waiting chunk has been queued
-var stats_cells_copied := 0  ## cells the last settling call changed
 var stats_moisture_ms := 0.0
-var _chunk_us := 0.0  ## smoothed time to rebuild one chunk
-var _pending := {}  ## chunk index -> frame it was first marked dirty
-var _frame := 0
 
-## Layers a column can have on top of its lowest one. When it needs more, the two
-## that differ least are mixed. Keep in step with SettleCore.Layers (C#).
+## The columns, and everything that is done to them (Ground.cs).
+var _ground: Object
+var _applied_moisture := 0.0
+var _saved_moisture := 0.0  ## as of save_ground()
+
+## Layers a column can have on top of its lowest one: SoilGrid.Layers (C#).
 const LAYERS := 3
-## A layer thinner than this (m) mixes with what lands on it, and soil whose mix
-## differs less than LAYER_SAME (0 same, 1 nothing in common) from the layer it
-## lands on becomes part of it. GUESSES. Keep in step with SettleCore (C#).
-const LAYER_THIN := 0.04
-const LAYER_SAME := 0.15
-## The slope loose soil stands at depends on what is this close to the surface
-## (m, as it was in the ground). Keep in step with SettleCore.SlopeDepth (C#).
-const SLOPE_DEPTH := 0.1
 ## A layer this thick (m) hides the one below it.
 const COVER_DEPTH := 0.05
-const ROLL_WAYS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
-		Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
-const LOD_STEPS := [1, 2, 4, 8]
 ## Material that hasn't moved for this many frames starts from rest again.
 const SLIDE_REST_FRAMES := 10
-## Chunk rebuilds allowed per frame for detail changes (dirty chunks always
-## rebuild at once).
-const LOD_REBUILDS_PER_FRAME := 12
 
 
 func _ready() -> void:
 	assert(cells % chunk_cells == 0, "chunk_cells must divide cells")
 	assert(chunk_cells % 8 == 0, "chunk_cells must be a multiple of 8 (detail levels)")
-	_solver = _make_solver()
-	if _solver == null:
+	_ground = _make_ground()
+	if _ground == null:
 		return
-	_solver.ConfigureLook(PackedColorArray(Soil.COLOR_LOOSE), PackedColorArray(Soil.COLOR_SOLID),
-			PackedFloat32Array(Soil.LUMPS), COVER_DEPTH)
 	if fine_cells:
 		cells *= 2
 		cell_size *= 0.5
 	verts_per_side = cells + 1
-	_update_repose()
-	_generate_initial()
-	_build_nodes()
-	_rebuild_all()
+	_ground.Setup(cells, cell_size, chunk_cells)
+	_ground.Origin = global_position
+	set_notify_transform(true)
+	set_notify_local_transform(true)  # that one comes at once
+	_ground.connect("Changed", ground_changed.emit)
+	_ground.connect("Slid", soil_slid.emit)
+	_ground.ConfigureLook(PackedColorArray(Soil.COLOR_LOOSE), PackedColorArray(Soil.COLOR_SOLID),
+			PackedFloat32Array(Soil.LUMPS), COVER_DEPTH)
+	_configure()
+	if terrain_material == null:
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/terrain.gdshader")
+		mat.set_shader_parameter("lumps_tex", SoilLook.lumps())
+		mat.set_shader_parameter("grain_tex", SoilLook.grain())
+		mat.set_shader_parameter("wetness", moisture)
+		terrain_material = mat
+	chunks = TerrainChunks.new()
+	chunks.name = "Chunks"
+	add_child(chunks)
+	chunks.setup(self, _ground)
+	reset_terrain()
 
 
-func _update_repose() -> void:
-	_tan_loose.resize(Soil.COUNT)
-	_tan_solid.resize(Soil.COUNT)
-	_tan_solid_min = INF
-	for m in Soil.COUNT:
-		_tan_loose[m] = tan(deg_to_rad(Soil.loose_repose(m, moisture) * repose_scale))
-		_tan_solid[m] = tan(deg_to_rad(Soil.solid_repose(m, moisture)))
-		_tan_solid_min = minf(_tan_solid_min, _tan_solid[m])
-	_solver.Configure(PackedFloat32Array(_tan_loose), PackedFloat32Array(_tan_solid), compacted_strength,
-			floor_height, settle_epsilon, cell_size, topsoil_depth, gravel_depth, sand_top, sand_bottom, cells,
-			PackedFloat32Array(Soil.SWELL),
-			PackedFloat32Array([slide_accel, slide_start, slide_max, slide_layer]), SLIDE_REST_FRAMES)
+func _notification(what: int) -> void:
+	if _ground and is_inside_tree() \
+			and (what == NOTIFICATION_TRANSFORM_CHANGED or what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED):
+		_ground.Origin = global_position
 
 
 ## Loads the C# part. Without it there is no ground to play on, so the game says
 ## why and stops.
-func _make_solver() -> Object:
+func _make_ground() -> Object:
 	var why := "This game needs the .NET build of Godot."
 	if ClassDB.class_exists("CSharpScript"):
-		var script = load("res://scripts/terrain/SettleSolver.cs")
+		var script = load("res://scripts/terrain/Ground.cs")
 		if script and script.can_instantiate():
 			return script.new()
 		why = "The C# part of the game isn't built. In the Godot editor choose Build Project (Alt+B), then run it again."
@@ -261,40 +203,25 @@ func _make_solver() -> Object:
 	return null
 
 
-## The gentlest slope anything can stand at right now (loose, compacted or
-## native): steeper pairs might move, gentler ones can't.
-func _tan_floor() -> float:
-	var t := minf(_tan_solid_min, _tan_solid_min * compacted_strength)
-	for v in _tan_loose:
-		t = minf(t, v)
-	return t
-
-
-## Native (undisturbed) material at height [param y] (terrain-local) in
-## column [param i].
-func material_at(i: int, y: float) -> int:
-	var depth := orig[i] - y
-	if depth < topsoil_depth:
-		return Soil.TOPSOIL
-	if depth > gravel_depth:
-		return Soil.GRAVEL
-	if sand_mask[i] == 1 and depth > sand_top and depth < sand_bottom:
-		return Soil.SAND
-	return Soil.CLAY
-
-
-## Native material exposed at the surface of column at [param world_pos]
-## (ignores loose material on top).
-func surface_material_at(world_pos: Vector3) -> int:
-	var g := _world_to_grid(world_pos)
-	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
-	if loose[i] > 0.03:
-		return Soil.dominant(layer_mix(i, layers[i]))
-	return material_at(i, height[i] - loose[i] - 0.01)
+## Tells the C# part how the soils behave, as wet as they are now.
+func _configure() -> void:
+	var how := {"tan_loose": PackedFloat64Array(), "tan_solid": PackedFloat64Array(),
+			"swell": PackedFloat64Array(Soil.SWELL), "dig_strength": PackedFloat64Array(Soil.DIG_STRENGTH),
+			"dig_strength_wet": PackedFloat64Array(Soil.DIG_STRENGTH_WET),
+			"loose_dig_strength": Soil.LOOSE_DIG_STRENGTH, "sink_share": SINK_SHARE,
+			"slide_rest_frames": SLIDE_REST_FRAMES}
+	for m in Soil.COUNT:
+		how.tan_loose.append(tan(deg_to_rad(Soil.loose_repose(m, moisture) * repose_scale)))
+		how.tan_solid.append(tan(deg_to_rad(Soil.solid_repose(m, moisture))))
+	for setting: String in ["compacted_strength", "compact_reach", "floor_height", "settle_epsilon", "topsoil_depth",
+			"gravel_depth", "sand_top", "sand_bottom", "sink_depth", "slide_accel", "slide_start", "slide_max",
+			"slide_layer"]:
+		how[setting] = get(setting)
+	_ground.Configure(how)
 
 
 # --------------------------------------------------------------------------
-# Public API
+# What the ground is like
 # --------------------------------------------------------------------------
 
 ## World-space XZ extent of the terrain (centered on this node).
@@ -305,81 +232,92 @@ func get_half_extent() -> float:
 ## Total volume (m^3) under the surface, down to the floor. Digging makes this
 ## grow (soil bulks up) and compacting makes it shrink.
 func total_volume() -> float:
-	var sum := 0.0
-	for h in height:
-		sum += h - floor_height
-	return sum * cell_size * cell_size
+	return _ground.TotalVolume()
 
 
 ## Amount of soil above the floor, as the volume (m^3) it takes up undisturbed.
 ## Nothing on site changes this except taking soil away or bringing it in.
 ## Used by tests to check conservation; see also [method Soil.in_ground].
 func soil_volume() -> float:
-	var sum := 0.0
-	for i in height.size():
-		sum += height[i] - floor_height
-		if loose[i] > 0.0:
-			sum += loose_mat[i * 4] + loose_mat[i * 4 + 1] + loose_mat[i * 4 + 2] + loose_mat[i * 4 + 3] - loose[i]
-	return sum * cell_size * cell_size
+	return _ground.SoilVolume()
+
+
+## Total volume of each material dug or tipped on the map, as loose soil (for
+## tests / stats).
+func loose_volumes() -> Array[float]:
+	return _amounts(_ground.LooseVolumes())
+
+
+## Loose soil in [param columns] (m^3, however much it has been packed), of one
+## [param material] or of any.
+func loose_volume(columns: PackedInt32Array, material := -1) -> float:
+	return _ground.LooseVolume(columns, material)
 
 
 ## What layer [param k] of the loose material in column [param i] is made of, as
-## thicknesses in the ground: 0 is the lowest and [code]layers[i][/code] the one
-## on top.
+## thicknesses in the ground: 0 is the lowest and the number in
+## [code]layers[/code] the one on top.
 func layer_mix(i: int, k: int) -> Array[float]:
-	var out := Soil.empty()
-	if k > 0:
-		var b := (i * LAYERS + k - 1) * 4
-		for m in Soil.COUNT:
-			out[m] = layer_mat[b + m]
-		return out
-	for m in Soil.COUNT:
-		out[m] = loose_mat[i * 4 + m]
-	for j in layers[i]:
-		var b := (i * LAYERS + j) * 4
-		for m in Soil.COUNT:
-			out[m] -= layer_mat[b + m]
-	for m in Soil.COUNT:
-		out[m] = maxf(out[m], 0.0)  # rounding
+	return _amounts(_ground.LayerMix(i, k))
+
+
+func _amounts(packed: PackedFloat64Array) -> Array[float]:
+	var out: Array[float] = []
+	out.assign(Array(packed))
 	return out
+
+
+## What is kept about the ground under the name [param what] (see the top of this
+## file), for each of [param columns]. For [code]loose_mat[/code] these are places
+## in it.
+func read(what: String, columns: PackedInt32Array) -> PackedFloat32Array:
+	return _ground.Read(what, columns)
+
+
+## The same for the whole site, in a packed array. Changing that does nothing to
+## the ground. It is a big copy, so not for every frame.
+func read_all(what: String) -> Variant:
+	return _ground.All(what)
+
+
+## Surface heights of the columns in [param rect], row by row.
+func heights(rect: Rect2i) -> PackedFloat32Array:
+	return _ground.Heights(rect)
+
+
+## The surface of the column nearest to [param world_pos]: whether it has its
+## grass (1 or 0), how thick the loose soil on it is, how compacted that is, and
+## the undisturbed material under it.
+func cover_at(world_pos: Vector3) -> Vector4:
+	return _ground.CoverAt(world_pos)
+
+
+## The same for column [param i].
+func cover(i: int) -> Vector4:
+	return _ground.Cover(i)
+
+
+## True if all the columns in [param rect] have their grass.
+func all_grass(rect: Rect2i) -> bool:
+	return _ground.AllGrass(rect)
+
+
+## The material on the surface at [param world_pos].
+func surface_material_at(world_pos: Vector3) -> int:
+	return _ground.MaterialAt(world_pos)
 
 
 ## Surface height at a world position (bilinear). Outside the site it is the
 ## surrounding landscape (see [method outside_height]).
 func get_height_at(world_pos: Vector3) -> float:
-	var g := _world_to_grid(world_pos)
-	if g.x < 0.0 or g.y < 0.0 or g.x > cells or g.y > cells:
-		var lp := to_local(world_pos)
-		return outside_height(lp.x, lp.z) + global_position.y
-	var x0 := clampi(int(floor(g.x)), 0, cells - 1)
-	var z0 := clampi(int(floor(g.y)), 0, cells - 1)
-	var fx := clampf(g.x - x0, 0.0, 1.0)
-	var fz := clampf(g.y - z0, 0.0, 1.0)
-	var h00 := height[_idx(x0, z0)]
-	var h10 := height[_idx(x0 + 1, z0)]
-	var h01 := height[_idx(x0, z0 + 1)]
-	var h11 := height[_idx(x0 + 1, z0 + 1)]
-	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz) + global_position.y
+	return _ground.HeightAt(world_pos)
 
 
 ## Height a track or tyre settles to: loose material gives way under load,
 ## so it is pressed partly down into anything loose on top (up to
 ## [member sink_depth] metres). Native ground is firm.
 func get_firm_height_at(world_pos: Vector3) -> float:
-	var g := _world_to_grid(world_pos)
-	var x0 := clampi(int(floor(g.x)), 0, cells - 1)
-	var z0 := clampi(int(floor(g.y)), 0, cells - 1)
-	var fx := clampf(g.x - x0, 0.0, 1.0)
-	var fz := clampf(g.y - z0, 0.0, 1.0)
-	var h00 := _firm(_idx(x0, z0))
-	var h10 := _firm(_idx(x0 + 1, z0))
-	var h01 := _firm(_idx(x0, z0 + 1))
-	var h11 := _firm(_idx(x0 + 1, z0 + 1))
-	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz) + global_position.y
-
-
-func _firm(i: int) -> float:
-	return height[i] - minf(loose[i], sink_depth) * SINK_SHARE * (1.0 - compaction[i])
+	return _ground.FirmHeightAt(world_pos)
 
 
 ## A track or tyre at [param world_pos] pressing loose material down to
@@ -393,36 +331,7 @@ func _firm(i: int) -> float:
 ## not affected. Returns the volume displaced.
 func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
 		compact_amount: float = 0.0, displace: float = 1.0, most: float = INF) -> float:
-	var g := _world_to_grid(world_pos)
-	var r_cells := maxf(radius / cell_size, 0.75)
-	var rect := _circle_rect(g, r_cells)
-	var local_target := target_y - global_position.y
-	var mix: Array[float] = Soil.empty()
-	var total := 0.0
-	var any := false
-	for z in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			if Vector2(x, z).distance_to(g) >= r_cells:
-				continue
-			var i := _idx(x, z)
-			if loose[i] <= 1e-4:
-				continue
-			# Only cells the contact actually bears on get compacted.
-			if compact_amount > 0.0 and compaction[i] < 1.0 and height[i] > local_target - 0.05:
-				_compact(i, compaction[i] + compact_amount * minf(1.0, compact_reach / loose[i]))
-				any = true
-			# Rolled material carries the load instead of being shoved aside.
-			var t := minf(minf(height[i] - local_target, loose[i]), most) * (1.0 - compaction[i]) * displace
-			if t > 1e-4:
-				total += _remove(i, t, mix).x
-	if any or total > 0.0:
-		_touch(rect)
-	if total <= 0.0:
-		return 0.0
-	var off := side * (radius + cell_size * 2.0)
-	deposit(world_pos + off, radius * 0.6, total * 0.5, mix)
-	deposit(world_pos - off, radius * 0.6, total * 0.5, mix)
-	return total
+	return _ground.Press(world_pos, radius, target_y, side, compact_amount, displace, most)
 
 
 ## Takes the loose soil off the top of each of [param columns] (all inside
@@ -432,54 +341,11 @@ func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
 ## Undisturbed ground stays. Takes at most [param limit] m^3 altogether, a share of
 ## it from each. Returns the loose volume taken, and adds what it was to
 ## [param out_mix].
-func strike_off(rect: Rect2i, columns: Array[Vector2i], down_to: PackedFloat32Array, most: PackedFloat32Array,
+func strike_off(rect: Rect2i, columns: PackedInt32Array, down_to: PackedFloat32Array, most: PackedFloat32Array,
 		pack: PackedFloat32Array, over: float, limit: float, out_mix: Array[float]) -> float:
-	var off := PackedFloat32Array()
-	off.resize(columns.size())
-	var wanted := 0.0
-	var packed := false
-	var base := global_position.y
-	for k in columns.size():
-		var i := _idx(columns[k].x, columns[k].y)
-		if loose[i] <= 1e-4:
-			continue
-		var target := down_to[k] - base
-		if pack[k] > 0.0 and compaction[i] < 1.0 and height[i] > target - 0.005:
-			_compact(i, compaction[i] + pack[k] * minf(1.0, compact_reach / loose[i]))
-			packed = true
-		var t := minf(height[i] - target, loose[i])
-		if height[i] > over - base:
-			t = minf(t, most[k])
-		off[k] = maxf(t, 0.0)
-		wanted += off[k]
-	var share := minf(1.0, limit / maxf(wanted * cell_size * cell_size, 1e-9))
-	var total := 0.0
-	for k in columns.size():
-		if off[k] * share > 1e-4:
-			total += _remove(_idx(columns[k].x, columns[k].y), off[k] * share, out_mix).x
-	if packed or total > 0.0:
-		_touch(rect)
-	return total
-
-
-## Packs the loose material in column [param i] to compaction [param to] (0..1),
-## squeezing out the room it gained when it was dug.
-func _compact(i: int, to: float) -> void:
-	to = clampf(to, 0.0, 1.0)
-	var squeeze := (to - compaction[i]) * _spare_room(i)
-	compaction[i] = to
-	loose[i] -= squeeze
-	height[i] -= squeeze
-	_update_cell_tan(i)
-
-
-## Extra thickness the loose material in column [param i] has when it is
-## fully loose, over what it had in the ground.
-func _spare_room(i: int) -> float:
-	var w := 0.0
-	for m in Soil.COUNT:
-		w += loose_mat[i * 4 + m] * Soil.SWELL[m]
-	return w
+	var took: PackedFloat64Array = _ground.StrikeOff(rect, columns, down_to, most, pack, over, limit)
+	_add_mix(took, out_mix)
+	return took[0]
 
 
 ## How hard the ground is to cut at [param world_pos] (relative to dry
@@ -487,15 +353,7 @@ func _spare_room(i: int) -> float:
 ## spoil, which gets much stronger as it is compacted (a rolled pad digs
 ## almost like native ground); below it is the native material there.
 func dig_strength_at(world_pos: Vector3) -> float:
-	var g := _world_to_grid(world_pos)
-	if g.x < 0.0 or g.y < 0.0 or g.x > cells or g.y > cells:
-		return Soil.DIG_STRENGTH[Soil.CLAY]
-	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
-	var y := world_pos.y - global_position.y
-	if y > height[i] - loose[i]:
-		return lerpf(Soil.LOOSE_DIG_STRENGTH, 0.9, compaction[i])
-	var m := material_at(i, y)
-	return lerpf(Soil.DIG_STRENGTH[m], Soil.DIG_STRENGTH_WET[m], moisture)
+	return _ground.DigStrengthAt(world_pos, moisture)
 
 
 ## How well tracks (or [param tyres]) grip at [param world_pos]: the hardest they
@@ -504,20 +362,22 @@ func dig_strength_at(world_pos: Vector3) -> float:
 ## traction tables: tracks 0.9 on firm earth, 0.6 on loose earth and 0.7 on wet
 ## clay loam, tyres 0.55, 0.45 and 0.45.
 func grip_at(world_pos: Vector3, tyres := false) -> float:
-	var g := _world_to_grid(world_pos)
-	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
-	var spoil := clampf(loose[i] / 0.1, 0.0, 1.0) * (1.0 - compaction[i])
+	var there := cover_at(world_pos)
+	var spoil := clampf(there.y / 0.1, 0.0, 1.0) * (1.0 - there.z)
 	if tyres:
 		return lerpf(0.55, 0.45, spoil) * (1.0 - 0.18 * moisture)
 	return lerpf(0.9, 0.6, spoil) * (1.0 - 0.22 * moisture)
 
 
-## Mean compaction of loose material within [param radius] (for jobs/HUD).
+## Compaction of the loose material at [param world_pos], 0..1.
 func compaction_at(world_pos: Vector3) -> float:
-	var g := _world_to_grid(world_pos)
-	var i := _idx(clampi(roundi(g.x), 0, cells), clampi(roundi(g.y), 0, cells))
-	return compaction[i] if loose[i] > 1e-4 else 0.0
+	var there := cover_at(world_pos)
+	return there.z if there.y > 1e-4 else 0.0
 
+
+# --------------------------------------------------------------------------
+# Digging and tipping
+# --------------------------------------------------------------------------
 
 ## Removes up to [param depth] metres of material in a soft circle of
 ## [param radius] around [param world_pos], never more than [param max_volume]
@@ -527,30 +387,9 @@ func compaction_at(world_pos: Vector3) -> float:
 ## removed is added to it.
 func dig(world_pos: Vector3, radius: float, depth: float, max_volume: float = INF,
 		out_mix: Array[float] = []) -> float:
-	var g := _world_to_grid(world_pos)
-	var r_cells := radius / cell_size
-	var rect := _circle_rect(g, r_cells)
-	var cell_area := cell_size * cell_size
-	var want := 0.0
-	var takes := {}
-	for z in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			var w := _falloff(Vector2(x, z).distance_to(g), r_cells)
-			if w <= 0.0:
-				continue
-			var i := _idx(x, z)
-			var t := minf(depth * w, height[i] - floor_height)
-			if t > 0.0:
-				takes[i] = t
-				want += _loose_yield(i, t) * cell_area
-	if want <= 0.0:
-		return 0.0
-	var k_scale := minf(1.0, max_volume / want)
-	var removed := 0.0
-	for i in takes:
-		removed += _remove(i, takes[i] * k_scale, out_mix).x
-	_touch(rect)
-	return removed
+	var took: PackedFloat64Array = _ground.Dig(world_pos, radius, depth, max_volume)
+	_add_mix(took, out_mix)
+	return took[0]
 
 
 ## Removes everything above a bowl whose lowest point is [param target_y]
@@ -562,96 +401,18 @@ func dig(world_pos: Vector3, radius: float, depth: float, max_volume: float = IN
 ## resistance) as Vector2(total, solid).
 func carve(world_pos: Vector3, radius: float, target_y: float, max_volume: float = INF,
 		out_mix: Array[float] = []) -> Vector2:
-	var g := _world_to_grid(world_pos)
-	var r_cells := maxf(radius / cell_size, 0.75)
-	var rect := _circle_rect(g, r_cells)
-	var cell_area := cell_size * cell_size
-	var local_target := target_y - global_position.y
-	var takes := {}
-	var want := 0.0
-	for z in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			var d := Vector2(x, z).distance_to(g) / r_cells
-			if d >= 1.0:
-				continue
-			var i := _idx(x, z)
-			var limit := maxf(local_target + d * d * radius, floor_height)
-			var t := height[i] - limit
-			if t > 0.0:
-				takes[i] = t
-				want += _loose_yield(i, t) * cell_area
-	if want <= 0.0:
-		return Vector2.ZERO
-	var k_scale := minf(1.0, max_volume / want)
-	var result := Vector2.ZERO
-	for i in takes:
-		result += _remove(i, takes[i] * k_scale, out_mix)
-	_touch(rect)
-	return result
+	var took: PackedFloat64Array = _ground.Carve(world_pos, radius, target_y, max_volume)
+	_add_mix(took, out_mix)
+	return Vector2(took[0], took[1])
 
 
-## Thickness of loose soil that taking [param t] metres off the top of column
-## [param i] gives.
-func _loose_yield(i: int, t: float) -> float:
-	var from_loose := minf(t, loose[i])
-	var out := 0.0
-	if from_loose > 0.0 and compaction[i] <= 0.0:
-		out = from_loose
-	elif from_loose > 0.0:
-		var left := from_loose
-		for k in range(layers[i], -1, -1):
-			var mix := layer_mix(i, k)
-			var thick := 0.0
-			var bulked := 0.0
-			for m in Soil.COUNT:
-				thick += mix[m] * (1.0 + Soil.SWELL[m] * (1.0 - compaction[i]))
-				bulked += mix[m] * (1.0 + Soil.SWELL[m])
-			if thick >= left:
-				out += bulked * left / thick
-				break
-			out += bulked
-			left -= thick
-	var from_solid := t - from_loose
-	if from_solid > 0.0:
-		var m := material_at(i, height[i] - from_loose - from_solid * 0.5)
-		out += from_solid * (1.0 + Soil.SWELL[m])
-	return out
-
-
-## Takes [param t] metres off the top of column [param i]: loose first, layer by
-## layer, then native ground. Returns Vector2(volume,
-## native part of it) and adds per-material volumes into [param out_mix], all
-## as loose soil.
-func _remove(i: int, t: float, out_mix: Array[float]) -> Vector2:
-	var cell_area := cell_size * cell_size
-	var track := out_mix.size() == Soil.COUNT
-	var from_loose := minf(t, loose[i])
-	var out := 0.0
-	var out_solid := 0.0
-	if from_loose > 0.0:
-		var taken := Soil.empty()
-		_take_top(i, from_loose, taken)
+## Adds the soil that came out of the ground (what Ground.cs answers: the volume,
+## how much of it was undisturbed, then the volume of each material) to
+## [param out_mix], if that has room for it.
+func _add_mix(took: PackedFloat64Array, out_mix: Array[float]) -> void:
+	if out_mix.size() == Soil.COUNT:
 		for m in Soil.COUNT:
-			var take := taken[m] * (1.0 + Soil.SWELL[m])
-			out += take
-			if track:
-				out_mix[m] += take * cell_area
-		loose[i] -= from_loose
-		if loose[i] <= 1e-6:
-			compaction[i] = 0.0
-			layers[i] = 0
-	var from_solid := t - from_loose
-	if from_solid > 0.0:
-		var top := height[i] - from_loose
-		var m := material_at(i, top - from_solid * 0.5)
-		out_solid = from_solid * (1.0 + Soil.SWELL[m])
-		out += out_solid
-		if track:
-			out_mix[m] += out_solid * cell_area
-	height[i] -= t
-	grass[i] = 0
-	_update_cell_tan(i)
-	return Vector2(out * cell_area, out_solid * cell_area)
+			out_mix[m] += took[2 + m]
 
 
 ## Where a clump that lands at [param world_pos] comes to rest: it rolls down
@@ -659,32 +420,7 @@ func _remove(i: int, t: float, out_mix: Array[float]) -> Vector2:
 ## time, so without this soil poured on one spot stood up in a spike, and soil
 ## spilled down a hole landed on top of its side.
 func roll(world_pos: Vector3, steps := 6) -> Vector3:
-	var g := _world_to_grid(world_pos)
-	var x := clampi(roundi(g.x), 0, cells)
-	var z := clampi(roundi(g.y), 0, cells)
-	var rolled := Vector2i.ZERO
-	for k in steps:
-		var best := Vector2i.ZERO
-		var steepest := 1.0
-		var h := height[_idx(x, z)]
-		for d: Vector2i in ROLL_WAYS:
-			var nx := x + d.x
-			var nz := z + d.y
-			if nx < 0 or nz < 0 or nx > cells or nz > cells:
-				continue
-			var steep := (h - height[_idx(nx, nz)]) / (cell_size * d.length())
-			if steep > steepest:
-				steepest = steep
-				best = d
-		if best == Vector2i.ZERO:
-			break
-		x += best.x
-		z += best.y
-		rolled += best
-	if rolled == Vector2i.ZERO:
-		return world_pos
-	return Vector3(world_pos.x + rolled.x * cell_size, height[_idx(x, z)] + global_position.y,
-			world_pos.z + rolled.y * cell_size)
+	return _ground.Roll(world_pos, steps)
 
 
 ## Drops [param volume] m^3 of loose material in a soft mound of
@@ -693,395 +429,132 @@ func roll(world_pos: Vector3, steps := 6) -> Vector3:
 func deposit(world_pos: Vector3, radius: float, volume: float, mix: Array[float] = []) -> float:
 	if volume <= 0.0:
 		return 0.0
-	var fr: Array[float] = Soil.pure(Soil.TOPSOIL)
-	if mix.size() == Soil.COUNT and Soil.total(mix) > 0.0:
-		var tm := Soil.total(mix)
-		for m in Soil.COUNT:
-			fr[m] = mix[m] / tm
-	var g := _world_to_grid(world_pos)
-	var r_cells := maxf(radius / cell_size, 0.75)
-	var rect := _circle_rect(g, r_cells)
-	var weights := {}
-	var total_w := 0.0
-	for z in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			var w := _falloff(Vector2(x, z).distance_to(g), r_cells)
-			if w > 0.0:
-				weights[_idx(x, z)] = w
-				total_w += w
-	if total_w <= 0.0:
-		# Fell outside the map; drop it on the nearest cell instead.
-		var cx := clampi(roundi(g.x), 0, cells)
-		var cz := clampi(roundi(g.y), 0, cells)
-		weights[_idx(cx, cz)] = 1.0
-		total_w = 1.0
-		rect = Rect2i(cx, cz, 1, 1)
-	var h_total := volume / (cell_size * cell_size)
-	# What each metre of loose soil was in the ground, and the room it gained.
-	var solid := Soil.empty()
-	var spare := 0.0
-	for m in Soil.COUNT:
-		solid[m] = fr[m] / (1.0 + Soil.SWELL[m])
-		spare += solid[m] * Soil.SWELL[m]
-	var landed := Soil.empty()
-	for i in weights:
-		var add: float = h_total * weights[i] / total_w
-		if compaction[i] > 0.0:  # fresh spoil is uncompacted
-			var room := _spare_room(i)
-			compaction[i] *= room / (room + add * spare)
-		for m in Soil.COUNT:
-			landed[m] = add * solid[m]
-		_put_on_top(i, landed)
-		height[i] += add
-		loose[i] += add
-		grass[i] = 0
-		_update_cell_tan(i)
-	_touch(rect)
+	if mix.size() != Soil.COUNT:
+		mix = Soil.pure(Soil.TOPSOIL)
+	_ground.Deposit(world_pos, radius, volume, PackedFloat64Array(mix))
 	return volume
 
 
-# Layers of loose material, for digging and tipping. Settling has the same
-# functions in SettleCore.cs; keep the two in step. Amounts are thicknesses in
-# the ground, by material.
-
-## Takes the top [param t] metres of the loose material in column [param i] out
-## of [member loose_mat] and [member layer_mat], and adds what it was to
-## [param out]. The caller lowers [member loose] and [member height].
-func _take_top(i: int, t: float, out: Array[float]) -> void:
-	var i4 := i * 4
-	if t >= loose[i]:
-		for m in Soil.COUNT:
-			out[m] += loose_mat[i4 + m]
-			loose_mat[i4 + m] = 0.0
-		layers[i] = 0
-		return
-	if layers[i] == 0:
-		var f := t / loose[i]
-		for m in Soil.COUNT:
-			var take := loose_mat[i4 + m] * f
-			loose_mat[i4 + m] -= take
-			out[m] += take
-		return
-	var puffed := 1.0 - compaction[i]
-	var left := t
-	while layers[i] > 0:
-		var b := (i * LAYERS + layers[i] - 1) * 4
-		var thick := 0.0
-		for m in Soil.COUNT:
-			thick += layer_mat[b + m] * (1.0 + Soil.SWELL[m] * puffed)
-		var f := 1.0 if thick <= left else left / thick
-		for m in Soil.COUNT:
-			var take := minf(layer_mat[b + m] * f, loose_mat[i4 + m])
-			layer_mat[b + m] -= take
-			loose_mat[i4 + m] -= take
-			out[m] += take
-		if f < 1.0:
-			return
-		left -= thick
-		layers[i] -= 1
-	var rest := 0.0
-	for m in Soil.COUNT:
-		rest += loose_mat[i4 + m] * (1.0 + Soil.SWELL[m] * puffed)
-	if left <= 0.0 or rest <= 0.0:
-		return
-	var g := minf(1.0, left / rest)
-	for m in Soil.COUNT:
-		var take := loose_mat[i4 + m] * g
-		loose_mat[i4 + m] -= take
-		out[m] += take
-
-
-## Lays [param add] on top of the loose material in column [param i]: as part of
-## the layer there if it is much the same soil, or if that is only a thin skim,
-## and otherwise as a layer of its own. The caller raises [member loose] and
-## [member height] afterwards.
-func _put_on_top(i: int, add: Array[float]) -> void:
-	var i4 := i * 4
-	if loose[i] <= 1e-6:
-		layers[i] = 0
-		for m in Soil.COUNT:
-			loose_mat[i4 + m] += add[m]
-		return
-	var n := layers[i]
-	var top := layer_mix(i, n)
-	var thin := top[0] + top[1] + top[2] + top[3] < LAYER_THIN
-	var joins := thin or _differ(top, add) < LAYER_SAME
-	if not joins and n == LAYERS:
-		_mix_closest(i)
-		n -= 1
-	for m in Soil.COUNT:
-		loose_mat[i4 + m] += add[m]
-	if not joins:
-		var b := (i * LAYERS + n) * 4
-		for m in Soil.COUNT:
-			layer_mat[b + m] = add[m]
-		layers[i] = n + 1
-	elif n > 0:
-		var b := (i * LAYERS + n - 1) * 4
-		for m in Soil.COUNT:
-			layer_mat[b + m] += add[m]
-			top[m] += add[m]
-		# It may have become the same as the layer below.
-		if thin and _differ(top, layer_mix(i, n - 1)) < LAYER_SAME:
-			_mix_layers(i, n)
-
-
-## How different two mixes are: 0 the same, 1 nothing in common.
-func _differ(a: Array[float], b: Array[float]) -> float:
-	var ta := a[0] + a[1] + a[2] + a[3]
-	var tb := b[0] + b[1] + b[2] + b[3]
-	if ta <= 0.0 or tb <= 0.0:
-		return 0.0
-	return 0.5 * (absf(a[0] / ta - b[0] / tb) + absf(a[1] / ta - b[1] / tb)
-			+ absf(a[2] / ta - b[2] / tb) + absf(a[3] / ta - b[3] / tb))
-
-
-## Mixes layer [param k] (1 or more) of column [param i] into the one below it.
-func _mix_layers(i: int, k: int) -> void:
-	var b := i * LAYERS * 4
-	if k > 1:
-		for m in Soil.COUNT:
-			layer_mat[b + (k - 2) * 4 + m] += layer_mat[b + (k - 1) * 4 + m]
-	for q in range((k - 1) * 4, (layers[i] - 1) * 4):
-		layer_mat[b + q] = layer_mat[b + q + 4]
-	layers[i] -= 1
-
-
-## Mixes the two neighbouring layers of column [param i] where that changes
-## least: a thin one, or two that are much alike.
-func _mix_closest(i: int) -> void:
-	var best := 1
-	var least := INF
-	var under := layer_mix(i, 0)
-	for k in range(1, layers[i] + 1):
-		var over := layer_mix(i, k)
-		var cost := _differ(under, over) * minf(under[0] + under[1] + under[2] + under[3],
-				over[0] + over[1] + over[2] + over[3])
-		if cost < least:
-			least = cost
-			best = k
-		under = over
-	_mix_layers(i, best)
-
-
-## Total volume of each material dug or tipped on the map, as loose soil (for
-## tests / stats).
-func loose_volumes() -> Array[float]:
-	var out: Array[float] = Soil.empty()
-	var n := loose.size()
-	for i in n:
-		for m in Soil.COUNT:
-			out[m] += loose_mat[i * 4 + m]
-	for m in Soil.COUNT:
-		out[m] *= cell_size * cell_size * (1.0 + Soil.SWELL[m])
-	return out
-
-
-func _update_cell_tan(i: int) -> void:
-	if loose[i] <= 1e-6:
-		_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
-		return
-	var t := 0.0
-	var acc := 0.0
-	var acc_s := 0.0
-	if layers[i] == 0:
-		for m in Soil.COUNT:
-			var v := loose_mat[i * 4 + m]
-			t += v
-			acc += _tan_loose[m] * v
-			acc_s += _tan_solid[m] * v
-	else:
-		# What is near the surface, where it slides.
-		for k in range(layers[i], -1, -1):
-			var mix := layer_mix(i, k)
-			var thick := mix[0] + mix[1] + mix[2] + mix[3]
-			if thick <= 0.0:
-				continue
-			var f := minf(1.0, (SLOPE_DEPTH - t) / thick)
-			for m in Soil.COUNT:
-				var v := mix[m] * f
-				acc += _tan_loose[m] * v
-				acc_s += _tan_solid[m] * v
-			t += thick * f
-			if f < 1.0:
-				break
-	if t <= 0.0:
-		_tan_cell[i] = _tan_loose[Soil.TOPSOIL]
-		return
-	# Well-rolled fill behaves almost like undisturbed ground.
-	_tan_cell[i] = lerpf(acc, acc_s * compacted_strength, compaction[i]) / t
-
+# --------------------------------------------------------------------------
+# Settling
+# --------------------------------------------------------------------------
 
 ## Runs settling until the terrain is at rest (or [param max_iterations]).
 ## Handy for tests and for loading; gameplay uses the per-frame budget and
 ## lets slides take their time.
 func settle_fully(max_iterations: int = 10000) -> int:
-	_moisture_sweep(-1.0)
-	var n := 0
-	while _active.has_area() and n < max_iterations:
-		n += maxi(_settle(mini(64, max_iterations - n)), 1)
-		_next_region()
-	_flush_dirty()
+	var n: int = _ground.SettleFully(max_iterations)
+	chunks.flush()
 	return n
 
 
 ## Everything touched since the last reset, in vertices.
 func worked_area() -> Rect2i:
-	return _disturbed
+	return _ground.Worked()
 
 
 func is_settling() -> bool:
-	return _active.has_area() or not _regions.is_empty()
+	return _ground.Settling()
 
 
-## Total cells in all regions still settling (for the F3 overlay).
-func settling_cells() -> int:
-	var c := _active.get_area()
-	for r in _regions:
-		c += r.get_area()
-	return c
+## For the F3 overlay: the width and depth of the region settling now, how many
+## regions there are and the cells in all of them.
+func settling_now() -> Vector4i:
+	return _ground.SettlingNow()
 
 
-## Adds [param rect] to the settling work: merged into a nearby region when
-## that doesn't waste much, otherwise kept as a region of its own.
-func _activate(rect: Rect2i) -> void:
-	if not rect.has_area():
+func _physics_process(delta: float) -> void:
+	if _ground == null:
 		return
-	if not _active.has_area():
-		_active = rect
-		return
-	if _worth_merging(_active, rect):
-		_active = _active.merge(rect)
-		return
-	for k in _regions.size():
-		if _worth_merging(_regions[k], rect):
-			_regions[k] = _regions[k].merge(rect)
-			return
-	if _regions.size() >= 12:
-		# Too many scattered regions: fold it into the oldest one.
-		_regions[0] = _regions[0].merge(rect)
-		return
-	_regions.append(rect)
+	var t0 := Time.get_ticks_usec()
+	_ground.Sweep(moisture_budget_ms)
+	var t1 := Time.get_ticks_usec()
+	stats_moisture_ms = lerpf(stats_moisture_ms, (t1 - t0) / 1000.0, 0.1)
+	stats_passes = _ground.Settle(delta, settle_budget_ms, settle_iterations_per_frame, soil_slid.has_connections())
+	stats_settle_ms = lerpf(stats_settle_ms, (Time.get_ticks_usec() - t1) / 1000.0, 0.1)
 
 
-func _worth_merging(a: Rect2i, b: Rect2i) -> bool:
-	var m := a.merge(b)
-	return m.get_area() <= (a.get_area() + b.get_area()) * 1.3 + 1024
+## Re-evaluates slopes everywhere the ground has been worked, after the
+## repose angles change with moisture. Untouched natural ground is gentle
+## enough to be stable at any moisture.
+##
+## Doing the whole worked area at once took far too long for one frame (rain
+## changes the moisture every couple of seconds), so this only starts a sweep
+## that works through a few rows a frame. Only the cells that are actually too
+## steep for the new angles are handed to the settling, not the whole worked
+## area, and no meshes are rebuilt (the terrain shader shows wetness).
+func _apply_moisture() -> void:
+	_applied_moisture = moisture
+	if _ground:
+		_configure()
+		_ground.Recheck()
 
 
-## Moves on to the next settling region (round robin), dropping the current
-## one if it has come to rest.
-func _next_region() -> void:
-	if _regions.is_empty():
-		return
-	if _active.has_area():
-		_regions.append(_active)
-	_active = _regions.pop_front()
-
+# --------------------------------------------------------------------------
+# Starting again, saving and loading
+# --------------------------------------------------------------------------
 
 ## Regenerates the starting landscape.
 func reset_terrain() -> void:
-	_generate_initial()
-	_active = Rect2i()
-	_regions.clear()
-	_disturbed = Rect2i()
-	_rebuild_all()
+	var bumps := _noise(0, 0.04, 4)
+	var relief := _noise(3, 0.008, 2)
+	_ground.Generate(bumps, relief, _noise(7, 0.06, 5), relief_height)
+	chunks.flush()
+
+
+func _noise(kind: int, frequency: float, octaves: int) -> FastNoiseLite:
+	var noise := FastNoiseLite.new()
+	noise.seed = noise_seed + kind
+	noise.frequency = frequency
+	noise.fractal_octaves = octaves
+	return noise
+
+
+## The landscape beyond the site boundary at terrain-local (x, z): the same
+## ground as the site at the fence, rising into hills further out. Used by the
+## scenery around the site, so the two meet seamlessly.
+func outside_height(x: float, z: float) -> float:
+	return _ground.OutsideHeight(x, z)
 
 
 ## Remembers the ground as it is now, for [method restore_ground]. Call it
 ## with everything at rest.
 func save_ground() -> void:
-	_saved = {"height": height.duplicate(), "loose": loose.duplicate(), "loose_mat": loose_mat.duplicate(),
-			"layers": layers.duplicate(), "layer_mat": layer_mat.duplicate(), "grass": grass.duplicate(),
-			"compaction": compaction.duplicate(), "tan": _tan_cell.duplicate(),
-			"orig": orig.duplicate(), "sand_mask": sand_mask.duplicate(),
-			"disturbed": _disturbed, "moisture": _applied_moisture}
-	_changed.clear()
+	_ground.Remember()
+	_saved_moisture = _applied_moisture
 
 
 ## Puts the ground back as it was at [method save_ground]. Much quicker than
 ## generating it again, and only rebuilds the chunks that have changed.
 func restore_ground() -> void:
-	_set_ground(_saved)
-	if _applied_moisture != _saved.moisture:
+	_ground.Restore()
+	if _applied_moisture != _saved_moisture:
 		_apply_moisture()  # it's wetter or drier now: check the slopes again
-	_flush_dirty()
+	chunks.flush()
 
 
-## Swaps in the ground described by [param g] (see [method save_ground]), at
-## rest, and queues the chunks that looked different at the last
-## [method save_ground].
-func _set_ground(g: Dictionary) -> void:
-	height = g.height.duplicate()
-	loose = g.loose.duplicate()
-	loose_mat = g.loose_mat.duplicate()
-	if g.has("layers"):
-		layers = g.layers.duplicate()
-		layer_mat = g.layer_mat.duplicate()
-	else:  # saved before there were layers: it is all mixed
-		layers.fill(0)
-	grass = g.grass.duplicate()
-	compaction = g.compaction.duplicate()
-	_tan_cell = g.tan.duplicate()
-	orig = g.orig.duplicate()
-	sand_mask = g.sand_mask.duplicate()
-	_active = Rect2i()
-	_regions.clear()
-	_disturbed = g.disturbed
-	_moist_sweep = Rect2i()
-	_moist_again = false
-	for c: int in _changed:
-		if not _pending.has(c):
-			_pending[c] = _frame
-	_changed.clear()
-
-
-## The ground as it is now, slides and all, to keep in a file. Quick: the big
-## arrays are only copied once the ground next changes. The biggest by far,
-## [member layer_mat], would take too long even so: only the rows that have
-## layers in them are kept.
+## The ground as it is now, slides and all, to keep in a file.
 func save_state() -> Dictionary:
-	return {"cells": cells, "cell_size": cell_size, "height": height.duplicate(), "loose": loose.duplicate(),
-			"loose_mat": loose_mat.duplicate(), "layers": layers.duplicate(), "layer_mat": _layered_rows(),
-			"grass": grass.duplicate(), "compaction": compaction.duplicate(),
-			"tan": _tan_cell.duplicate(), "orig": orig.duplicate(), "sand_mask": sand_mask.duplicate(),
-			"disturbed": _disturbed, "moisture": moisture}
+	return save_state_later().call()
 
 
-## The rows of [member layer_mat] with any layers in them, one after the other.
-func _layered_rows() -> PackedFloat32Array:
-	var out := PackedFloat32Array()
-	var w := verts_per_side * LAYERS * 4
-	for z in verts_per_side:
-		if _has_layers(layers, z):
-			out.append_array(layer_mat.slice(z * w, (z + 1) * w))
-	return out
+## The same, but most of the work (17 ms of copying) is only done by calling what
+## this returns, which can be on another thread. It returns the ground as it was
+## at the last call of this.
+func save_state_later() -> Callable:
+	_ground.KeepForSaving()
+	return _save.bind(moisture)
 
 
-## True if any column in row [param z] of [param counts] (like [member layers])
-## has more than one layer.
-func _has_layers(counts: PackedByteArray, z: int) -> bool:
-	return counts.slice(z * verts_per_side, (z + 1) * verts_per_side).count(0) < verts_per_side
+func _save(wet: float) -> Dictionary:
+	var state := {"moisture": wet}
+	_ground.Save(state)
+	return state
 
 
 ## True if [param state] from [method save_state] fits this grid.
 func fits(state: Dictionary) -> bool:
-	if state.get("cells") != cells or not is_equal_approx(state.get("cell_size", 0.0), cell_size):
-		return false
-	for a: String in ["height", "loose", "loose_mat", "grass", "compaction", "tan", "orig", "sand_mask"]:
-		var now: Variant = get("_tan_cell" if a == "tan" else a)
-		if typeof(state.get(a)) != typeof(now) or state[a].size() != now.size():
-			return false
-	if state.has("layers") or state.has("layer_mat"):
-		if not state.get("layers") is PackedByteArray or not state.get("layer_mat") is PackedFloat32Array \
-				or state.layers.size() != layers.size():
-			return false
-		var rows := 0
-		for z in verts_per_side:
-			rows += 1 if _has_layers(state.layers, z) else 0
-		if state.layer_mat.size() != rows * verts_per_side * LAYERS * 4:
-			return false
-	return state.get("disturbed") is Rect2i and state.get("moisture") is float
+	return _ground.Fits(state)
 
 
 ## Puts back ground from [method save_state]; it has to [method fits]. With an
@@ -1091,727 +564,17 @@ func load_state(state: Dictionary) -> void:
 		moisture = 0.0
 		restore_ground()
 		return
-	if state.has("layers"):
-		# Put the rows back in their places.
-		state = state.duplicate()
-		var w := verts_per_side * LAYERS * 4
-		var none := PackedFloat32Array()
-		none.resize(w)
-		var rows: PackedFloat32Array = state.layer_mat
-		var from := 0
-		var all := PackedFloat32Array()
-		for z in verts_per_side:
-			if _has_layers(state.layers, z):
-				all.append_array(rows.slice(from, from + w))
-				from += w
-			else:
-				all.append_array(none)
-		state.layer_mat = all
-	_set_ground(state)
-	_mark_changed()
+	_ground.Load(state)
 	_applied_moisture = state.moisture
 	moisture = state.moisture
 	# Checks every slope that has been worked, a few rows a frame: soil that
 	# was still sliding carries on.
 	_apply_moisture()
-	_flush_dirty()
-
-
-## Queues the chunks where the ground isn't as it was at [method save_ground].
-func _mark_changed() -> void:
-	var n := verts_per_side
-	var now := [[height, _saved.height, 1], [loose, _saved.loose, 1], [loose_mat, _saved.loose_mat, 4],
-			[layers, _saved.layers, 1], [layer_mat, _saved.layer_mat, LAYERS * 4],
-			[compaction, _saved.compaction, 1], [grass, _saved.grass, 1], [orig, _saved.orig, 1],
-			[sand_mask, _saved.sand_mask, 1]]
-	for z in n:
-		for a: Array in now:
-			var w: int = a[2]
-			if a[0].slice(z * n * w, (z + 1) * n * w) == a[1].slice(z * n * w, (z + 1) * n * w):
-				continue
-			for x in range(0, cells, chunk_cells):
-				var from := (z * n + x) * w
-				var to := from + (chunk_cells + 1) * w
-				if a[0].slice(from, to) != a[1].slice(from, to):
-					_mark_dirty(Rect2i(x, z, chunk_cells + 1, 1))
+	chunks.flush()
 
 
 # --------------------------------------------------------------------------
-# Simulation
-# --------------------------------------------------------------------------
-
-func _physics_process(delta: float) -> void:
-	var tm := Time.get_ticks_usec()
-	_moisture_sweep(moisture_budget_ms)
-	var t0 := Time.get_ticks_usec()
-	stats_moisture_ms = lerpf(stats_moisture_ms, (t0 - tm) / 1000.0, 0.1)
-	_slide_clock += 1
-	var passes := 0
-	if not _active.has_area():
-		_next_region()
-	if _active.has_area():
-		var spots := _pick_spots()
-		passes = _settle_frame(delta, t0)
-		_report_slides(spots)
-	stats_settle_ms = lerpf(stats_settle_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.1)
-	stats_passes = passes
-
-
-## A few random columns in the region about to settle, and their heights, for
-## [method _report_slides] to see if they moved. Empty if nobody is listening.
-func _pick_spots() -> Dictionary:
-	var spots := {}
-	if soil_slid.get_connections().is_empty():
-		return spots
-	for k in clampi(_active.get_area() / 150, 2, 12):
-		var i := _idx(_active.position.x + randi() % _active.size.x, _active.position.y + randi() % _active.size.y)
-		spots[i] = height[i]
-	return spots
-
-
-func _report_slides(spots: Dictionary) -> void:
-	for i: int in spots:
-		var drop := absf(height[i] - spots[i])
-		if drop > 0.004 and loose[i] > 0.0:
-			var x := i % verts_per_side
-			var z := i / verts_per_side
-			var pos := to_global(Vector3((x - cells * 0.5) * cell_size, height[i], (z - cells * 0.5) * cell_size))
-			soil_slid.emit(pos, drop, surface_material_at(pos))
-
-
-## This frame's settling. As many passes as fit in the budget, up to
-## [member settle_iterations_per_frame], each covering a longer stretch of time
-## when there are fewer. If even one pass takes longer than the budget, the next
-## frames go without and the pass after them covers their time too. So big slides
-## don't drag the frame rate down, and they don't turn into slow motion either.
-func _settle_frame(delta: float, t0: int) -> int:
-	_settle_owed += delta
-	if _settle_rest > 0:
-		_settle_rest -= 1
-		return 0
-	var budget := settle_budget_ms * 1000.0
-	# Handing a region to C# and back costs as much as two passes over it, so it
-	# isn't worth doing for a single one.
-	var fixed := 2.0
-	var fit := budget / maxf(settling_cells() * _cell_us, 1.0) - fixed
-	var want := clampi(int(fit), mini(2, settle_iterations_per_frame), settle_iterations_per_frame)
-	var turns := _regions.size() + 1
-	# When there wasn't time for every region, they take turns.
-	var span := minf(_settle_owed * maxf(float(turns) / _settle_turns, 1.0), delta * 4.0)
-	_settle_owed = 0.0
-	_settle_turns = 0
-	var passes := 0
-	for k in turns:
-		var area := _active.get_area()
-		var tp := Time.get_ticks_usec()
-		var did := _settle(want, span / want)
-		if did > 0:
-			_cell_us = lerpf(_cell_us, (Time.get_ticks_usec() - tp) / (area * (did + fixed)), 0.1)
-		passes += did
-		_settle_turns += 1
-		_next_region()
-		if Time.get_ticks_usec() - t0 > budget:
-			break
-	_settle_rest = mini(int((Time.get_ticks_usec() - t0) / maxf(budget, 1.0)), 3)
-	return passes
-
-
-func _process(delta: float) -> void:
-	# Once per drawn frame, not per physics step: when the game is catching up it
-	# runs several steps a frame, and only the last would ever be seen.
-	var t0 := Time.get_ticks_usec()
-	stats_chunks = _flush_dirty(mesh_budget_ms)
-	stats_mesh_ms = lerpf(stats_mesh_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.1)
-	var oldest := _frame
-	for c in _pending:
-		oldest = mini(oldest, _pending[c])
-	stats_wait = _frame - oldest
-	_lod_timer -= delta
-	if _lod_timer <= 0.0:
-		_lod_timer = 0.2
-		_update_lods()
-
-
-## Runs up to [param max_passes] settling passes in C#: cuts a window of the
-## arrays around the active region, lets the solver work on it, and copies
-## back the part that changed. Returns the passes done. [param dt] is the time
-## each pass covers; with 0 soil moves at once, which gets to rest in the
-## fewest passes. SettleCore.cs explains the passes.
-func _settle(max_passes: int, dt: float = 0.0) -> int:
-	# The moving region can grow by two cells a pass. A window any bigger than
-	# that is only more to copy.
-	var win := _clip(_active.grow(mini(max_passes * 2 + 1, 24)))
-	var n := verts_per_side
-	var w := win.size.x
-	var h_w := PackedFloat32Array()
-	var l_w := PackedFloat32Array()
-	var m_w := PackedFloat32Array()
-	var n_w := PackedByteArray()
-	var y_w := PackedFloat32Array()
-	var c_w := PackedFloat32Array()
-	var t_w := PackedFloat32Array()
-	var g_w := PackedByteArray()
-	var o_w := PackedFloat32Array()
-	var s_w := PackedByteArray()
-	for z in range(win.position.y, win.end.y):
-		var a := z * n + win.position.x
-		var b := a + w
-		h_w.append_array(height.slice(a, b))
-		l_w.append_array(loose.slice(a, b))
-		m_w.append_array(loose_mat.slice(a * 4, b * 4))
-		n_w.append_array(layers.slice(a, b))
-		c_w.append_array(compaction.slice(a, b))
-		t_w.append_array(_tan_cell.slice(a, b))
-		g_w.append_array(grass.slice(a, b))
-		o_w.append_array(orig.slice(a, b))
-		s_w.append_array(sand_mask.slice(a, b))
-	if n_w.count(0) < n_w.size():  # else it is all zeros, and big
-		for z in range(win.position.y, win.end.y):
-			var a := (z * n + win.position.x) * LAYERS * 4
-			y_w.append_array(layer_mat.slice(a, a + w * LAYERS * 4))
-	var r: Array = _solver.Run(win, _active, max_passes, dt, _slide_clock, h_w, l_w, m_w, c_w, t_w, g_w, o_w, s_w,
-			n_w, y_w)
-	_active = r[0]
-	var dirty: Rect2i = r[1]
-	stats_cells_copied = r[3]
-	if dirty.has_area():
-		_put_floats(height, r[4], r[5])
-		_put_floats(loose, r[6], r[7])
-		_put_floats(loose_mat, r[8], r[9])
-		_put_floats(compaction, r[10], r[11])
-		_put_floats(_tan_cell, r[12], r[13])
-		_put_bytes(grass, r[14], r[15])
-		_put_bytes(layers, r[16], r[17])
-		_put_floats(layer_mat, r[18], r[19])
-		_mark_dirty(dirty)
-	return r[2]
-
-
-## Writes [param what] into [param into] at the places in [param where].
-func _put_floats(into: PackedFloat32Array, where: PackedInt32Array, what: PackedFloat32Array) -> void:
-	var k := 0
-	for i in where:
-		into[i] = what[k]
-		k += 1
-
-
-func _put_bytes(into: PackedByteArray, where: PackedInt32Array, what: PackedByteArray) -> void:
-	var k := 0
-	for i in where:
-		into[i] = what[k]
-		k += 1
-
-
-## Re-evaluates slopes everywhere the ground has been worked, after the
-## repose angles change with moisture. Untouched natural ground is gentle
-## enough to be stable at any moisture.
-##
-## Doing the whole worked area at once took far too long for one frame (rain
-## changes the moisture every couple of seconds), so this only starts a sweep
-## that [method _moisture_sweep] works through a few rows at a time. Only the
-## cells that are actually too steep for the new angles are handed to the
-## settling, not the whole worked area, and no meshes are rebuilt (the
-## terrain shader shows wetness).
-func _apply_moisture() -> void:
-	_applied_moisture = moisture
-	if _tan_loose.is_empty():
-		return
-	_update_repose()
-	if not _disturbed.has_area():
-		return
-	if _moist_sweep.has_area():
-		_moist_again = true  # finish this sweep, then go round once more
-	else:
-		_moist_sweep = _disturbed
-		_moist_row = _moist_sweep.position.y
-
-
-## Works through the moisture sweep for up to [param budget_ms]: refreshes
-## each loose cell's slope limit, then checks the row above (now that both
-## of its rows are up to date) for slopes the new limits no longer allow.
-func _moisture_sweep(budget_ms: float) -> void:
-	if not _moist_sweep.has_area():
-		return
-	var t0 := Time.get_ticks_usec()
-	var r := _moist_sweep
-	var n := verts_per_side
-	while _moist_row <= r.end.y:
-		var z := _moist_row
-		if z < r.end.y:
-			var i := z * n + r.position.x
-			for x in r.size.x:
-				if loose[i] > 0.0:
-					_update_cell_tan(i)
-				i += 1
-		if z > r.position.y:
-			for seg: Rect2i in _unstable_in_row(z - 1, r.position.x, r.end.x):
-				_activate(_clip(seg.grow(1)))
-		_moist_row += 1
-		if budget_ms >= 0.0 and Time.get_ticks_usec() - t0 > budget_ms * 1000.0:
-			break
-	if _moist_row > r.end.y:
-		_moist_sweep = Rect2i()
-		if _moist_again:
-			_moist_again = false
-			_moist_sweep = _disturbed
-			_moist_row = _moist_sweep.position.y
-
-
-## Columns in row [param z] (between [param x0] and [param x1]) that are
-## steeper than their slope limits allow against any forward neighbour, as
-## one-row rects (runs closer than 16 cells are joined). Same tests as
-## settling (SettleCore.cs).
-func _unstable_in_row(z: int, x0: int, x1: int) -> Array[Rect2i]:
-	var out: Array[Rect2i] = []
-	var n := verts_per_side
-	var d_axis := cell_size
-	var d_diag := cell_size * sqrt(2.0)
-	var dx := PackedInt32Array([1, 0, 1, -1])
-	var step := PackedInt32Array([1, n, n + 1, n - 1])
-	var dists := PackedFloat32Array([d_axis, d_axis, d_diag, d_diag])
-	var t_min := _tan_floor()
-	var lo_x := cells + 1
-	var hi_x := -1
-	var last_row := z >= cells
-	for x in range(x0, x1):
-		var a := z * n + x
-		var ha := height[a]
-		for k in 4:
-			var bx := x + dx[k]
-			if bx < 0 or bx > cells or (last_row and k > 0):
-				continue
-			var b := a + step[k]
-			var diff := ha - height[b]
-			var dist := dists[k]
-			if absf(diff) <= t_min * dist + settle_epsilon:
-				continue
-			var hi := a if diff > 0.0 else b
-			var lo := b if diff > 0.0 else a
-			var drop := absf(diff)
-			var unstable := loose[hi] > 0.0 and drop > _tan_cell[hi] * dist + settle_epsilon
-			if not unstable:
-				var top := height[hi] - loose[hi]
-				var face := top - height[lo]
-				if face > _tan_solid_min * dist + settle_epsilon:
-					unstable = face > _tan_solid[material_at(hi, top - 0.01)] * dist + settle_epsilon
-			if unstable:
-				if hi_x >= 0 and mini(x, bx) > hi_x + 16:
-					out.append(Rect2i(lo_x, z, hi_x - lo_x + 1, 2))
-					lo_x = cells + 1
-					hi_x = -1
-				lo_x = mini(lo_x, mini(x, bx))
-				hi_x = maxi(hi_x, maxi(x, bx))
-	if hi_x >= 0:
-		out.append(Rect2i(lo_x, z, hi_x - lo_x + 1, 2))
-	return out
-
-
-func _touch(rect: Rect2i) -> void:
-	var r := _clip(rect.grow(1))
-	_disturbed = r if not _disturbed.has_area() else _disturbed.merge(r)
-	_mark_dirty(r)
-	_activate(r)
-	terrain_changed.emit()
-
-
-## Queues the chunks covering [param rect] (in vertices) for a rebuild. Each
-## edit marks only its own chunks, so a blade in front of the machine and a
-## bucket behind it don't drag in every chunk between them. A chunk keeps the
-## frame it was first queued, so the oldest is always rebuilt first.
-func _mark_dirty(rect: Rect2i) -> void:
-	if not rect.has_area():
-		return
-	ground_changed.emit(rect)
-	var cpc := cells / chunk_cells
-	# Normals depend on neighbours, so widen by one when picking chunks.
-	var r := rect.grow(1)
-	var c0x := clampi(r.position.x / chunk_cells, 0, cpc - 1)
-	var c0z := clampi(r.position.y / chunk_cells, 0, cpc - 1)
-	var c1x := clampi((r.end.x - 1) / chunk_cells, 0, cpc - 1)
-	var c1z := clampi((r.end.y - 1) / chunk_cells, 0, cpc - 1)
-	for cz in range(c0z, c1z + 1):
-		for cx in range(c0x, c1x + 1):
-			var c := cz * cpc + cx
-			_changed[c] = true
-			if not _pending.has(c):
-				_pending[c] = _frame
-
-
-# --------------------------------------------------------------------------
-# Generation & rendering
-# --------------------------------------------------------------------------
-
-func _generate_initial() -> void:
-	var n := verts_per_side
-	height.resize(n * n)
-	loose.resize(n * n)
-	loose_mat.resize(n * n * 4)
-	loose_mat.fill(0.0)
-	layers.resize(n * n)
-	layers.fill(0)
-	layer_mat.resize(n * n * LAYERS * 4)
-	layer_mat.fill(0.0)
-	grass.resize(n * n)
-	compaction.resize(n * n)
-	compaction.fill(0.0)
-	orig.resize(n * n)
-	sand_mask.resize(n * n)
-	_tan_cell.resize(n * n)
-	if _tan_loose.is_empty():
-		_update_repose()
-	loose.fill(0.0)
-	grass.fill(1)
-	_tan_cell.fill(_tan_loose[Soil.TOPSOIL])
-	_make_noise()
-	var sand_noise := FastNoiseLite.new()
-	sand_noise.seed = noise_seed + 7
-	sand_noise.frequency = 0.06
-	var r: Array = _solver.Generate(cells, cell_size, _noise, _relief, sand_noise, relief_height)
-	height = r[0]
-	sand_mask = r[1]
-	orig = height.duplicate()
-
-
-func _make_noise() -> void:
-	if _noise:
-		return
-	_noise = FastNoiseLite.new()
-	_noise.seed = noise_seed
-	_noise.frequency = 0.04
-	_noise.fractal_octaves = 4
-	_relief = FastNoiseLite.new()
-	_relief.seed = noise_seed + 3
-	_relief.frequency = 0.008
-	_relief.fractal_octaves = 2
-
-
-## The undisturbed landscape at terrain-local (x, z). Also used by the
-## scenery around the site so the two meet seamlessly. SettleSolver.Generate()
-## (C#) uses the same sum for the site itself: keep the two in step.
-func natural_height(x: float, z: float) -> float:
-	_make_noise()
-	return _noise.get_noise_2d(x, z) * 1.2 + _relief.get_noise_2d(x, z) * relief_height
-
-
-## The landscape beyond the site boundary at terrain-local (x, z): the same
-## ground as the site at the fence, rising into hills further out.
-func outside_height(x: float, z: float) -> float:
-	_make_noise()
-	var half := get_half_extent()
-	var out := maxf(absf(x) - half, absf(z) - half)
-	var hills := smoothstep(20.0, 260.0, out) * (_relief.get_noise_2d(x * 0.35 + 500.0, z * 0.35) + 0.6) * 30.0
-	return natural_height(x, z) + maxf(hills, 0.0)
-
-
-func _build_nodes() -> void:
-	if terrain_material == null:
-		var mat := ShaderMaterial.new()
-		mat.shader = preload("res://shaders/terrain.gdshader")
-		mat.set_shader_parameter("lumps_tex", SoilLook.lumps())
-		mat.set_shader_parameter("grain_tex", SoilLook.grain())
-		terrain_material = mat
-	var cpc := cells / chunk_cells
-	_body = StaticBody3D.new()
-	_body.name = "Collision"
-	add_child(_body)
-	_chunk_lod.resize(cpc * cpc)
-	for cz in cpc:
-		for cx in cpc:
-			var mi := MeshInstance3D.new()
-			mi.name = "Chunk_%d_%d" % [cx, cz]
-			add_child(mi)
-			_chunks.append(mi)
-			_chunk_lod[cz * cpc + cx] = _desired_lod(cx, cz, Vector3.ZERO)
-			# One heightmap per chunk, so digging only updates a small shape.
-			# HeightMapShape3D is centred and uses 1 unit per sample, so it is
-			# scaled to the cell size (Godot supports non-uniform XZ scale here).
-			var cs := CollisionShape3D.new()
-			var shape := HeightMapShape3D.new()
-			shape.map_width = chunk_cells + 1
-			shape.map_depth = chunk_cells + 1
-			cs.shape = shape
-			cs.scale = Vector3(cell_size, 1.0, cell_size)
-			cs.position = Vector3(((cx + 0.5) * chunk_cells - cells * 0.5) * cell_size, 0.0,
-					((cz + 0.5) * chunk_cells - cells * 0.5) * cell_size)
-			_body.add_child(cs)
-			_chunk_shapes.append(shape)
-	_make_soil_textures()
-	# Shared index buffers, one per detail level: the grid plus a skirt that
-	# hangs down from the chunk's edges (both windings) to hide cracks where
-	# neighbours are drawn at a different detail.
-	for step: int in LOD_STEPS:
-		var q := chunk_cells / step
-		var cv := q + 1
-		var idx := PackedInt32Array()
-		for z in q:
-			for x in q:
-				var i0 := z * cv + x
-				var i1 := i0 + 1
-				var i2 := i0 + cv
-				var i3 := i2 + 1
-				idx.append_array([i0, i1, i2, i1, i3, i2])
-		var base := cv * cv
-		for side in 4:
-			for k in q:
-				var a := _edge_vertex(side, k, cv)
-				var b := _edge_vertex(side, k + 1, cv)
-				var sa := base + side * cv + k
-				var sb := sa + 1
-				idx.append_array([a, b, sa, b, sb, sa, a, sa, b, b, sa, sb])
-		_lod_indices.append(idx)
-
-
-## Index of the k-th vertex along one edge of a chunk grid (cv per side).
-func _edge_vertex(side: int, k: int, cv: int) -> int:
-	match side:
-		0: return k                       # z = 0
-		1: return (cv - 1) * cv + k       # z = max
-		2: return k * cv                  # x = 0
-		_: return k * cv + cv - 1         # x = max
-
-
-func _desired_lod(cx: int, cz: int, cam: Vector3) -> int:
-	var half := cells * 0.5
-	var centre := Vector3(((cx + 0.5) * chunk_cells - half) * cell_size, 0.0,
-			((cz + 0.5) * chunk_cells - half) * cell_size)
-	var d := Vector2(centre.x - cam.x, centre.z - cam.z).length() - chunk_cells * cell_size * 0.7
-	var lod := 0
-	for t in lod_distances:
-		if d > t:
-			lod += 1
-	return mini(lod, LOD_STEPS.size() - 1)
-
-
-## Rebuilds chunks whose detail level should change for the camera, nearest
-## first, a few per frame.
-func _update_lods() -> void:
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	if cam == null or _chunks.is_empty():
-		return
-	var p := to_local(cam.global_position)
-	var cpc := cells / chunk_cells
-	var todo := []
-	for cz in cpc:
-		for cx in cpc:
-			var c := cz * cpc + cx
-			var want := _desired_lod(cx, cz, p)
-			if want != _chunk_lod[c]:
-				todo.append([want, c])
-	if todo.is_empty():
-		return
-	todo.sort_custom(func(a, b): return a[0] < b[0])
-	for k in mini(todo.size(), LOD_REBUILDS_PER_FRAME):
-		var c: int = todo[k][1]
-		_chunk_lod[c] = todo[k][0]
-		_build_chunk(c % cpc, c / cpc)
-
-
-func _rebuild_all() -> void:
-	_mark_dirty(Rect2i(0, 0, verts_per_side, verts_per_side))
-	_flush_dirty()
-
-
-## Rebuilds the meshes and collision of chunks touched since the last call.
-## With a [param budget_ms], chunks nearest the camera go first and any left
-## over when the time is up are done on later frames. Returns how many were
-## rebuilt.
-func _flush_dirty(budget_ms: float = -1.0) -> int:
-	_frame += 1
-	if _pending.is_empty():
-		return 0
-	var order: Array = _pending.keys()
-	if budget_ms >= 0.0 and order.size() > 1:
-		# Oldest first, so nothing waits more than a frame or two; among
-		# chunks queued on the same frame, the one nearest the camera wins.
-		var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-		var p := to_local(cam.global_position) if cam else Vector3.ZERO
-		var cpc := cells / chunk_cells
-		var half := cells * 0.5
-		var key := {}
-		for c: int in order:
-			var x := ((c % cpc + 0.5) * chunk_cells - half) * cell_size - p.x
-			var z := ((c / cpc + 0.5) * chunk_cells - half) * cell_size - p.z
-			key[c] = Vector2(_pending[c], x * x + z * z)
-		order.sort_custom(func(a: int, b: int) -> bool:
-			var ka: Vector2 = key[a]
-			var kb: Vector2 = key[b]
-			return ka.x < kb.x or (ka.x == kb.x and ka.y < kb.y))
-	var t0 := Time.get_ticks_usec()
-	var done := 0
-	var cpc2 := cells / chunk_cells
-	for c: int in order:
-		var tc := Time.get_ticks_usec()
-		# Don't start a chunk that would run past the budget (always do one).
-		if budget_ms >= 0.0 and done > 0 and tc - t0 + _chunk_us > budget_ms * 1000.0:
-			break
-		_build_chunk(c % cpc2, c / cpc2)
-		_update_chunk_collision(c % cpc2, c / cpc2)
-		_pending.erase(c)
-		done += 1
-		_chunk_us = lerpf(_chunk_us, float(Time.get_ticks_usec() - tc), 0.3)
-	return done
-
-
-func _update_chunk_collision(cx: int, cz: int) -> void:
-	_chunk_shapes[cz * (cells / chunk_cells) + cx].map_data = _chunk_heights(cx, cz)
-
-
-func _chunk_heights(cx: int, cz: int) -> PackedFloat32Array:
-	var cv := chunk_cells + 1
-	var n := verts_per_side
-	var data := PackedFloat32Array()
-	for lz in cv:
-		var start := (cz * chunk_cells + lz) * n + cx * chunk_cells
-		data.append_array(height.slice(start, start + cv))
-	return data
-
-
-func _build_chunk(cx: int, cz: int) -> void:
-	var c := cz * (cells / chunk_cells) + cx
-	var step: int = LOD_STEPS[_chunk_lod[c]]
-	var near := _chunk_lod[c] == 0 and _soil_tex != null
-	var made := _chunk_surface(cx, cz, step, near)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = made[0]
-	arrays[Mesh.ARRAY_NORMAL] = made[1]
-	arrays[Mesh.ARRAY_COLOR] = made[2]
-	arrays[Mesh.ARRAY_TEX_UV] = made[3]
-	arrays[Mesh.ARRAY_INDEX] = _lod_indices[_chunk_lod[c]]
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, terrain_material)
-	var spoil: bool = made[4]
-	_chunks[c].set_instance_shader_parameter("layer", c if near else -1)
-	if _clods.has(c):
-		_clods[c].visible = near and spoil
-	if near:
-		_update_soil_textures(cx, cz, made[5], made[6], spoil)
-	_chunks[c].mesh = mesh
-	# Only full-detail chunks near the camera cast shadows: gentle distant
-	# ground barely shows them, and each caster costs a draw per cascade.
-	_chunks[c].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _chunk_lod[c] == 0 \
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-
-## The vertices of a chunk with one every [param step] cells, from ChunkCore.cs. Returns
-## [positions, normals, colours, uvs, whether there is spoil in it], and with
-## [param textured] also the colours and uvs of the grid (without the skirt) as
-## the bytes of an RGBA8 and an RG8 picture. This cuts out the rows of ground the
-## chunk needs, which are its own and one on either side for the normals.
-func _chunk_surface(cx: int, cz: int, step: int, textured: bool) -> Array:
-	var cv := chunk_cells / step + 1
-	var n := verts_per_side
-	var x0 := maxi(cx * chunk_cells - step, 0)
-	var w := mini((cx + 1) * chunk_cells + step, cells) + 1 - x0
-	var h_w := PackedFloat32Array()
-	var l_w := PackedFloat32Array()
-	var m_w := PackedFloat32Array()
-	var c_w := PackedFloat32Array()
-	var g_w := PackedByteArray()
-	var o_w := PackedFloat32Array()
-	var s_w := PackedByteArray()
-	var n_w := PackedByteArray()
-	var y_w := PackedFloat32Array()
-	for lz in range(-1, cv + 1):
-		var a := clampi(cz * chunk_cells + lz * step, 0, cells) * n + x0
-		var b := a + w
-		h_w.append_array(height.slice(a, b))
-		l_w.append_array(loose.slice(a, b))
-		m_w.append_array(loose_mat.slice(a * 4, b * 4))
-		c_w.append_array(compaction.slice(a, b))
-		g_w.append_array(grass.slice(a, b))
-		o_w.append_array(orig.slice(a, b))
-		s_w.append_array(sand_mask.slice(a, b))
-		n_w.append_array(layers.slice(a, b))
-	if n_w.count(0) < n_w.size():  # else nobody looks at it, and it is big
-		for lz in range(-1, cv + 1):
-			var a := (clampi(cz * chunk_cells + lz * step, 0, cells) * n + x0) * LAYERS * 4
-			y_w.append_array(layer_mat.slice(a, a + w * LAYERS * 4))
-	return _solver.Chunk(Vector2i(cx, cz) * chunk_cells, cv, step, x0, w, textured, h_w, l_w, m_w, c_w, g_w, o_w,
-			s_w, n_w, y_w)
-
-
-## Gives the shader the soil of a chunk near the camera as textures (see
-## terrain.gdshader): [param soil] and [param lumps] are the pictures from
-## [method _chunk_surface]. Chunks further away, at lower detail, only have it
-## per vertex. If there is any [param spoil] in it, clods are scattered over that.
-func _update_soil_textures(cx: int, cz: int, soil: PackedByteArray, lumps: PackedByteArray, spoil: bool) -> void:
-	var c := cz * (cells / chunk_cells) + cx
-	var cv := chunk_cells + 1
-	_soil_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RGBA8, soil), c)
-	_lump_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RG8, lumps), c)
-	if not spoil or clods_per_cell <= 0.0:
-		return
-	_height_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RF,
-			_chunk_heights(cx, cz).to_byte_array()), c)
-	if not _clods.has(c):
-		_clods[c] = _add_clods(c)
-
-
-## Lays the shared scatter of clods over chunk [param c].
-func _add_clods(c: int) -> MultiMeshInstance3D:
-	if _clod_scatter == null:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = noise_seed
-		_clod_scatter = MultiMesh.new()
-		_clod_scatter.transform_format = MultiMesh.TRANSFORM_3D
-		_clod_scatter.use_custom_data = true
-		_clod_scatter.mesh = SoilLook.clod_mesh()
-		_clod_scatter.instance_count = int(chunk_cells * chunk_cells * clods_per_cell)
-		for k in _clod_scatter.instance_count:
-			_clod_scatter.set_instance_transform(k, Transform3D.IDENTITY)
-			_clod_scatter.set_instance_custom_data(k, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
-	var mi := MultiMeshInstance3D.new()
-	mi.name = "Clods_%d" % c
-	mi.multimesh = _clod_scatter
-	mi.material_override = _clod_material
-	# Clods are too small for their own shadows to be worth drawing.
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var cpc := cells / chunk_cells
-	var side := chunk_cells * cell_size
-	mi.position = Vector3(c % cpc, 0.0, c / cpc) * side - Vector3(1.0, 0.0, 1.0) * get_half_extent()
-	# The shader moves them, so the engine can't tell where they are.
-	mi.custom_aabb = AABB(Vector3(0.0, floor_height, 0.0), Vector3(side, 20.0 - floor_height, side))
-	add_child(mi)
-	mi.set_instance_shader_parameter("layer", c)
-	return mi
-
-
-func _make_soil_textures() -> void:
-	var mat := terrain_material as ShaderMaterial
-	if mat == null:
-		return
-	var cpc := cells / chunk_cells
-	_soil_tex = _make_layers(Image.FORMAT_RGBA8, cpc * cpc)
-	_lump_tex = _make_layers(Image.FORMAT_RG8, cpc * cpc)
-	_height_tex = _make_layers(Image.FORMAT_RF, cpc * cpc)
-	_clod_material = ShaderMaterial.new()
-	_clod_material.shader = preload("res://shaders/clods.gdshader")
-	_clod_material.set_shader_parameter("height_tex", _height_tex)
-	_clod_material.set_shader_parameter("wetness", moisture)
-	for m: ShaderMaterial in [mat, _clod_material]:
-		m.set_shader_parameter("soil_tex", _soil_tex)
-		m.set_shader_parameter("lump_tex", _lump_tex)
-		m.set_shader_parameter("chunk_cells", float(chunk_cells))
-		m.set_shader_parameter("cell_size", cell_size)
-	for c in _chunks.size():
-		_chunks[c].set_instance_shader_parameter("chunk_corner",
-				Vector2(c % cpc, c / cpc) * chunk_cells - Vector2.ONE * cells * 0.5)
-
-
-func _make_layers(format: Image.Format, count: int) -> Texture2DArray:
-	var blank := Image.create(chunk_cells + 1, chunk_cells + 1, false, format)
-	var layers: Array[Image] = []
-	for k in count:
-		layers.append(blank)
-	var tex := Texture2DArray.new()
-	tex.create_from_images(layers)
-	return tex
-
-
-# --------------------------------------------------------------------------
-# Helpers
+# Columns
 # --------------------------------------------------------------------------
 
 func _idx(x: int, z: int) -> int:
@@ -1823,19 +586,5 @@ func _world_to_grid(world_pos: Vector3) -> Vector2:
 	return Vector2(local.x / cell_size + cells * 0.5, local.z / cell_size + cells * 0.5)
 
 
-func _circle_rect(center: Vector2, r_cells: float) -> Rect2i:
-	var r := int(ceil(r_cells))
-	var rect := Rect2i(int(floor(center.x)) - r, int(floor(center.y)) - r, 2 * r + 2, 2 * r + 2)
-	return _clip(rect)
-
-
 func _clip(rect: Rect2i) -> Rect2i:
 	return rect.intersection(Rect2i(0, 0, verts_per_side, verts_per_side))
-
-
-## Smooth bump: 1 at the centre, 0 at the radius.
-func _falloff(dist: float, radius: float) -> float:
-	if dist >= radius:
-		return 0.0
-	var t := dist / radius
-	return (1.0 - t * t) * (1.0 - t * t)

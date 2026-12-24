@@ -1,51 +1,55 @@
-// Tests for the C# settling solver. Settles a plot of ground written by
-// tests/make_settle_fixture.gd and checks that it comes to rest with every slope
-// gentle enough and no soil lost, that slides take time, and that moving windows
-// like the game uses give the same ground as the whole plot.
+// Tests for the parts of the ground that don't need Godot. Settles a plot of ground
+// written by tests/make_settle_fixture.gd and checks that it comes to rest with
+// every slope gentle enough and no soil lost, and that slides take time. Then digs,
+// tips and rolls all over it and checks that no soil is made or lost.
 // Run:  dotnet run --project tests/csharp -- <fixture file>
 using System;
 using System.IO;
+using System.Runtime.Intrinsics;
 using DiggerGame;
-
-class State
-{
-    public float[] Height, Loose, LooseMat, Compaction, TanCell, LayerMat;
-    public byte[] Grass, LayerCount;
-
-    public static State Read(BinaryReader r, int n)
-    {
-        return new State
-        {
-            Height = Floats(r, n), Loose = Floats(r, n), LooseMat = Floats(r, n * 4),
-            Compaction = Floats(r, n), TanCell = Floats(r, n), Grass = r.ReadBytes(n),
-            LayerCount = r.ReadBytes(n), LayerMat = Floats(r, n * SettleCore.Layers * 4),
-        };
-    }
-
-    public static float[] Floats(BinaryReader r, int n)
-    {
-        var a = new float[n];
-        for (int i = 0; i < n; i++) a[i] = r.ReadSingle();
-        return a;
-    }
-
-    public State Clone() => new State
-    {
-        Height = (float[])Height.Clone(), Loose = (float[])Loose.Clone(), LooseMat = (float[])LooseMat.Clone(),
-        Compaction = (float[])Compaction.Clone(), TanCell = (float[])TanCell.Clone(), Grass = (byte[])Grass.Clone(),
-        LayerCount = (byte[])LayerCount.Clone(), LayerMat = (float[])LayerMat.Clone(),
-    };
-}
 
 static class Program
 {
     static int failures;
-    static int Margin = 24;
 
     static void Check(bool ok, string msg)
     {
         Console.WriteLine((ok ? "  ok   " : "  FAIL ") + msg);
         if (!ok) failures++;
+    }
+
+    static void Floats(BinaryReader r, float[] a)
+    {
+        for (int i = 0; i < a.Length; i++) a[i] = r.ReadSingle();
+    }
+
+    static void Bytes(BinaryReader r, byte[] a) => r.ReadBytes(a.Length).CopyTo(a, 0);
+
+    /// The plot, and the part of it that has been worked.
+    static (SoilGrid, GridRect) Read(string path)
+    {
+        using var r = new BinaryReader(File.OpenRead(path));
+        int cells = r.ReadInt32();
+        double cellSize = r.ReadSingle();
+        var p = new SoilRules { CompactedStrength = r.ReadSingle(), FloorHeight = r.ReadSingle() };
+        p.Epsilon = r.ReadSingle(); p.TopsoilDepth = r.ReadSingle(); p.GravelDepth = r.ReadSingle();
+        p.SandTop = r.ReadSingle(); p.SandBottom = r.ReadSingle();
+        for (int m = 0; m < 4; m++) p.TanLoose[m] = r.ReadSingle();
+        for (int m = 0; m < 4; m++) p.TanSolid[m] = r.ReadSingle();
+        for (int m = 0; m < 4; m++) p.Swell[m] = r.ReadSingle();
+        p.SlideAccel = r.ReadSingle(); p.SlideStart = r.ReadSingle(); p.SlideMax = r.ReadSingle();
+        p.SlideLayer = r.ReadSingle(); p.SlideRestFrames = r.ReadInt32();
+        p.CompactReach = 0.4;
+        p.Finish();
+        var worked = new GridRect(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
+        var g = new SoilGrid(p, cells, cellSize);
+        foreach (var a in new[] { g.Height, g.Loose, g.LooseMat, g.Compaction, g.TanCell }) Floats(r, a);
+        Bytes(r, g.Grass);
+        Bytes(r, g.LayerCount);
+        Floats(r, g.LayerMat);
+        Floats(r, g.Orig);
+        Bytes(r, g.SandMask);
+        return (g, worked);
     }
 
     static double MaxDiff(float[] a, float[] b)
@@ -55,47 +59,12 @@ static class Program
         return d;
     }
 
-    static double Compare(State a, State b)
-    {
-        return Math.Max(Math.Max(MaxDiff(a.Height, b.Height), MaxDiff(a.Loose, b.Loose)),
-            Math.Max(MaxDiff(a.LooseMat, b.LooseMat), Math.Max(MaxDiff(a.Compaction, b.Compaction),
-                MaxDiff(a.TanCell, b.TanCell))));
-    }
-
-    /// The most any layer differs by (only those a column has), and how many
-    /// columns don't have the same number of them.
-    static (double, int) CompareLayers(State a, State b)
-    {
-        double d = 0;
-        int odd = 0;
-        for (int i = 0; i < a.LayerCount.Length; i++)
-        {
-            if (a.LayerCount[i] != b.LayerCount[i])
-            {
-                odd++;
-                continue;
-            }
-            for (int q = 0; q < a.LayerCount[i] * 4; q++)
-            {
-                int at = i * SettleCore.Layers * 4 + q;
-                d = Math.Max(d, Math.Abs((double)a.LayerMat[at] - b.LayerMat[at]));
-            }
-        }
-        return (d, odd);
-    }
-
-    static void CheckLayers(State a, State b)
-    {
-        var (d, odd) = CompareLayers(a, b);
-        Check(odd == 0 && d == 0.0, $"and the same layers (max difference {d:E1} m, {odd} columns with another number)");
-    }
-
     /// How far (m) the worst slope is over what it can stand at, by the rules
     /// written out again here: loose soil by its slope limit, a native face by its
     /// material.
-    static double WorstSlope(SettleParams p, State s, float[] orig, byte[] sand)
+    static double WorstSlope(SoilGrid g)
     {
-        int n = p.Cells + 1;
+        int n = g.Side;
         double worst = 0;
         for (int i = 0; i < n * n; i++)
             foreach (var (dx, dz) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1) })
@@ -103,22 +72,21 @@ static class Program
                 int x = i % n + dx, z = i / n + dz;
                 if (x < 0 || z < 0 || x >= n || z >= n) continue;
                 int j = z * n + x;
-                double dist = p.CellSize * Math.Sqrt(dx * dx + dz * dz);
-                if (s.Loose[i] > 1e-6f)
-                    worst = Math.Max(worst, Math.Min((double)s.Height[i] - s.Height[j] - s.TanCell[i] * dist, s.Loose[i]));
-                double top = (double)s.Height[i] - s.Loose[i];
-                int m = SettleCore.MaterialAt(p, orig[i], sand[i], top - 0.01);
-                if (top > p.FloorHeight + 0.01)
-                    worst = Math.Max(worst, top - s.Height[j] - p.TanSolid[m] * dist);
+                double dist = g.CellSize * Math.Sqrt(dx * dx + dz * dz);
+                if (g.Loose[i] > 1e-6f)
+                    worst = Math.Max(worst, Math.Min((double)g.Height[i] - g.Height[j] - g.TanCell[i] * dist, g.Loose[i]));
+                double top = (double)g.Height[i] - g.Loose[i];
+                if (top > g.Rules.FloorHeight + 0.01)
+                    worst = Math.Max(worst, top - g.Height[j] - g.Rules.TanSolid[g.NativeUnder(i)] * dist);
             }
         return worst;
     }
 
     /// How many columns have layers, and the most any has.
-    static (int, int) Layered(State s)
+    static (int, int) Layered(SoilGrid g)
     {
         int count = 0, most = 0;
-        foreach (byte c in s.LayerCount)
+        foreach (byte c in g.LayerCount)
         {
             count += c > 0 ? 1 : 0;
             most = Math.Max(most, c);
@@ -126,169 +94,150 @@ static class Program
         return (count, most);
     }
 
-    static double[] MaterialTotals(State s)
+    /// The most that the thickness of a column's loose soil differs from what is in
+    /// it, or that a layer has more in it than the whole column.
+    static double WorstColumn(SoilGrid g)
     {
-        var t = new double[4];
-        for (int i = 0; i < s.LooseMat.Length; i++) t[i % 4] += s.LooseMat[i];
-        return t;
-    }
-
-    static SettleWindow Whole(SettleParams p, State s, float[] orig, byte[] sand)
-    {
-        return new SettleWindow
+        double worst = 0;
+        for (int i = 0; i < g.Loose.Length; i++)
         {
-            Rect = new GridRect(0, 0, p.Cells + 1, p.Cells + 1),
-            Height = s.Height, Loose = s.Loose, LooseMat = s.LooseMat, Compaction = s.Compaction,
-            TanCell = s.TanCell, Grass = s.Grass, Orig = orig, SandMask = sand,
-            LayerCount = s.LayerCount, LayerMat = s.LayerMat,
-        };
-    }
-
-    /// The game's way: cut a window around the active region, settle, copy back.
-    static int RunWindowed(SettleParams p, State s, float[] orig, byte[] sand, ref GridRect active, int passesWanted,
-        double dt = 0.0, int clock = 0)
-    {
-        int n = p.Cells + 1, done = 0;
-        var terrain = new GridRect(0, 0, n, n);
-        while (active.HasArea && done < passesWanted)
-        {
-            var wr = active.Grow(Margin).Intersect(terrain);
-            var win = new SettleWindow { Rect = wr };
-            int cnt = wr.W * wr.H;
-            win.Height = new float[cnt]; win.Loose = new float[cnt]; win.LooseMat = new float[cnt * 4];
-            win.Compaction = new float[cnt]; win.TanCell = new float[cnt]; win.Orig = new float[cnt];
-            win.Grass = new byte[cnt]; win.SandMask = new byte[cnt];
-            const int per = SettleCore.Layers * 4;
-            win.LayerCount = new byte[cnt]; win.LayerMat = new float[cnt * per];
-            for (int z = 0; z < wr.H; z++)
+            double thick = 0;
+            for (int m = 0; m < 4; m++)
             {
-                int src = (wr.Z + z) * n + wr.X, dst = z * wr.W;
-                Array.Copy(s.Height, src, win.Height, dst, wr.W);
-                Array.Copy(s.Loose, src, win.Loose, dst, wr.W);
-                Array.Copy(s.LooseMat, src * 4, win.LooseMat, dst * 4, wr.W * 4);
-                Array.Copy(s.Compaction, src, win.Compaction, dst, wr.W);
-                Array.Copy(s.TanCell, src, win.TanCell, dst, wr.W);
-                Array.Copy(orig, src, win.Orig, dst, wr.W);
-                Array.Copy(s.Grass, src, win.Grass, dst, wr.W);
-                Array.Copy(sand, src, win.SandMask, dst, wr.W);
-                Array.Copy(s.LayerCount, src, win.LayerCount, dst, wr.W);
-                Array.Copy(s.LayerMat, src * per, win.LayerMat, dst * per, wr.W * per);
+                double there = g.LooseMat[i * 4 + m], layers = 0;
+                thick += there * (1.0 + g.Rules.Swell[m] * (1.0 - g.Compaction[i]));
+                for (int k = 0; k < g.LayerCount[i]; k++) layers += g.LayerMat[(i * SoilGrid.Layers + k) * 4 + m];
+                worst = Math.Max(worst, layers - there);
             }
-            var before = SettleCore.Snapshot(win);
-            int got = SettleCore.Run(p, win, ref active, out GridRect dirty, Math.Min(10, passesWanted - done),
-                dt, clock);
-            done += Math.Max(got, 1);
-            // Copy back only the cells that changed, as the game does.
-            foreach (int k in SettleCore.Changed(win, dirty, before))
+            worst = Math.Max(worst, Math.Abs(thick - g.Loose[i]));
+        }
+        return worst;
+    }
+
+    static void Settling(string path)
+    {
+        Console.WriteLine("settling the whole plot");
+        var (before, worked) = Read(path);
+        double steep = WorstSlope(before);
+        Check(steep > 1.0, $"it starts too steep (by up to {steep:F2} m)");
+        var (g, active) = Read(path);
+        int passes = SettleCore.Run(g, ref active, out var dirty, 100000);
+        Check(!active.HasArea, $"came to rest after {passes} passes");
+        double d = WorstSlope(g);
+        Check(d < 0.005, $"no slope is steeper than it can stand (worst is {d * 1000.0:F2} mm over)");
+        var (layered, most) = Layered(g);
+        Check(layered > 100 && most == SoilGrid.Layers, $"with soil in layers ({layered} columns, up to {most})");
+        d = WorstColumn(g);
+        Check(d < 1e-4, $"that add up (to {d:E1} m)");
+        // Soil as it was in the ground: broken-off walls bulk up, but none is made or lost.
+        double drift = Math.Abs(g.SoilVolume() - before.SoilVolume());
+        double solid = 0;
+        for (int i = 0; i < g.Height.Length; i++)
+            solid += (double)before.Height[i] - before.Loose[i] - g.Height[i] + g.Loose[i];
+        Check(drift < 1e-3, $"soil conserved (drift {drift:E1} m3, {solid * g.CellArea:F3} m3 of wall collapsed)");
+        bool outside = false;
+        for (int i = 0; i < g.Height.Length; i++)
+        {
+            int x = i % g.Side, z = i / g.Side;
+            bool inside = x >= dirty.X && z >= dirty.Z && x < dirty.EndX && z < dirty.EndZ;
+            outside |= !inside && (g.Height[i] != before.Height[i] || g.TanCell[i] != before.TanCell[i]
+                || g.Compaction[i] != before.Compaction[i] || g.LayerCount[i] != before.LayerCount[i]);
+        }
+        Check(!outside, "and nothing changed outside the part it says it changed");
+
+        Console.WriteLine("sliding at speed");
+        const int slideFrames = 20;
+        var (slow, still) = Read(path);
+        for (int frame = 1; frame <= slideFrames; frame++)
+            SettleCore.Run(slow, ref still, out _, 4, 1.0 / 240.0, frame);
+        double slid = MaxDiff(slow.Height, before.Height), all = MaxDiff(g.Height, before.Height);
+        Check(slid > 0.02 && slid < all * 0.8, $"after {slideFrames} frames it is part of the way ({slid:F2} of {all:F2} m)");
+        Check(still.HasArea, "and is still going");
+
+        Console.WriteLine("speed");
+        for (int run = 0; run < 3; run++)
+        {
+            var (timed, area) = Read(path);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            passes = SettleCore.Run(timed, ref area, out _, 100000);
+            if (run == 2)  // after the JIT has warmed up
+                Console.WriteLine($"  {passes} passes over the 65x65 test plot in {watch.Elapsed.TotalMilliseconds:F1} ms");
+        }
+    }
+
+    static void DigAndTip(string path)
+    {
+        Console.WriteLine("digging, tipping, rolling and striking off");
+        var (g, _) = Read(path);
+        var digging = new Digging(g);
+        var random = new Random(4);
+        double Any(double from, double to) => from + random.NextDouble() * (to - from);
+        double was = g.SoilVolume(), moved = 0, worstCut = 0;
+        bool above = false;
+        // What is off the ground, as it was in the ground.
+        var air = Vector256<double>.Zero;
+        for (int k = 0; k < 4000; k++)
+        {
+            float x = (float)Any(-2, g.Cells + 2), z = (float)Any(-2, g.Cells + 2);
+            double radius = Any(0.05, 1.0), most = Any(0.01, 0.5);
+            int near = digging.Nearest(z) * g.Side + digging.Nearest(x);
+            var dug = new Dug();
+            switch (k % 5)
             {
-                int i = (wr.Z + k / wr.W) * n + wr.X + k % wr.W;
-                s.Height[i] = win.Height[k];
-                s.Loose[i] = win.Loose[k];
-                Array.Copy(win.LooseMat, k * 4, s.LooseMat, i * 4, 4);
-                s.Compaction[i] = win.Compaction[k];
-                s.TanCell[i] = win.TanCell[k];
-                s.Grass[i] = win.Grass[k];
-                s.LayerCount[i] = win.LayerCount[k];
-                Array.Copy(win.LayerMat, k * per, s.LayerMat, i * per, win.LayerCount[k] * 4);
+                case 0:
+                    dug = digging.Dig(x, z, radius, Any(0.0, 0.5), most);
+                    break;
+                case 1:
+                    dug = digging.Carve(x, z, radius, g.Height[near] - Any(0.0, 0.5), most);
+                    break;
+                case 2:
+                    var some = air * Any(0.0, 1.0);
+                    air -= some;
+                    digging.Deposit(x, z, radius, Vector256.Sum(some * g.Rules.Bulked), some * g.Rules.Bulked);
+                    break;
+                case 3:
+                    digging.Press(x, z, radius, g.Height[near] - Any(0.0, 0.2), 0.6, 0.8, Any(0.0, 0.5), Any(0.0, 1.0), 0.1);
+                    break;
+                case 4:
+                    var rect = new GridRect((int)x, (int)z, 8, 5).Intersect(g.Whole);
+                    var columns = new int[rect.Area];
+                    for (int c = 0; c < columns.Length; c++)
+                        columns[c] = (rect.Z + c / Math.Max(rect.W, 1)) * g.Side + rect.X + c % Math.Max(rect.W, 1);
+                    double[] downTo = new double[columns.Length];
+                    float[] much = new float[columns.Length], pack = new float[columns.Length];
+                    Array.Fill(downTo, g.Height[near] - 0.1);
+                    Array.Fill(much, 0.05f);
+                    Array.Fill(pack, 0.2f);
+                    dug = digging.StrikeOff(rect, columns, downTo, much, pack, g.Height[near] + 0.1, most);
+                    break;
+            }
+            air += dug.Soil / g.Rules.Bulked;
+            moved += dug.Total;
+            worstCut = Math.Max(worstCut, dug.Total / most);
+            above |= dug.Solid > dug.Total + 1e-9;
+            if (k % 40 == 39)
+            {
+                var all = g.Whole;
+                SettleCore.Run(g, ref all, out _, 50);
             }
         }
-        return done;
+        double drift = Math.Abs(g.SoilVolume() + Vector256.Sum(air) - was);
+        Check(moved > 100.0 && drift < 2e-3, $"no soil made or lost ({drift:E1} of {moved:F0} m3 moved)");
+        // What it takes can swell more than expected: rolled soil, or other ground than halfway
+        // down the cut.
+        Check(worstCut < 1.3 && !above, $"takes no more than it may, or hardly ({worstCut:F2} times)");
+        double d = WorstColumn(g);
+        Check(d < 1e-3, $"every column has what its layers have (to {d:E1} m)");
+        bool deep = false;
+        foreach (float h in g.Height) deep |= h < g.Rules.FloorHeight - 1e-4;
+        Check(!deep, "and nothing goes through the floor");
     }
 
     static int Main(string[] args)
     {
         string path = args.Length > 0 ? args[0] : "/tmp/settle_fixture.bin";
-        using var r = new BinaryReader(File.OpenRead(path));
-        var p = new SettleParams { Cells = r.ReadInt32() };
-        p.CellSize = r.ReadSingle(); p.CompactedStrength = r.ReadSingle(); p.FloorHeight = r.ReadSingle();
-        p.Epsilon = r.ReadSingle(); p.TopsoilDepth = r.ReadSingle(); p.GravelDepth = r.ReadSingle();
-        p.SandTop = r.ReadSingle(); p.SandBottom = r.ReadSingle();
-        for (int m = 0; m < 4; m++) p.TanLoose[m] = r.ReadSingle();
-        for (int m = 0; m < 4; m++) p.TanSolid[m] = r.ReadSingle();
-        for (int m = 0; m < 4; m++) p.Swell[m] = r.ReadSingle();
-        p.SlideAccel = r.ReadSingle(); p.SlideStart = r.ReadSingle(); p.SlideMax = r.ReadSingle();
-        p.SlideLayer = r.ReadSingle(); p.SlideRestFrames = r.ReadInt32();
-        p.Finish();
-        var active0 = new GridRect(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
-        int n = (p.Cells + 1) * (p.Cells + 1);
-        var before = State.Read(r, n);
-        var orig = State.Floats(r, n);
-        var sand = r.ReadBytes(n);
-
-        Console.WriteLine("settling the whole plot");
-        double steep = WorstSlope(p, before, orig, sand);
-        Check(steep > 1.0, $"it starts too steep (by up to {steep:F2} m)");
-        var s = before.Clone();
-        var active = active0;
-        int got = SettleCore.Run(p, Whole(p, s, orig, sand), ref active, out _, 100000);
-        Check(!active.HasArea, $"came to rest after {got} passes");
-        double d = WorstSlope(p, s, orig, sand);
-        Check(d < 0.005, $"no slope is steeper than it can stand (worst is {d * 1000.0:F2} mm over)");
-        var (layered, most) = Layered(s);
-        Check(layered > 100 && most == SettleCore.Layers, $"with soil in layers ({layered} columns, up to {most})");
-        var t0 = MaterialTotals(before);
-        var t1 = MaterialTotals(s);
-        double collapsed = 0, drift = 0;
-        for (int m = 0; m < 4; m++) collapsed += t1[m] - t0[m];
-        // Soil as it was in the ground: broken-off walls bulk up, but none is made or lost.
-        double h0 = 0, h1 = 0;
-        for (int i = 0; i < n; i++)
-        {
-            h0 += (double)before.Height[i] - before.Loose[i];
-            h1 += (double)s.Height[i] - s.Loose[i];
-        }
-        drift = Math.Abs(h1 - h0 + collapsed) * p.CellSize * p.CellSize;
-        Check(drift < 1e-3, $"soil conserved (drift {drift:E1} m3, {collapsed * p.CellSize * p.CellSize:F3} m3 of wall collapsed)");
-
-        Console.WriteLine("sliding at speed");
-        const int slideFrames = 20;
-        var sl = before.Clone();
-        var al = active0;
-        for (int frame = 1; frame <= slideFrames; frame++)
-            SettleCore.Run(p, Whole(p, sl, orig, sand), ref al, out _, 4, 1.0 / 240.0, frame);
-        double slid = MaxDiff(sl.Height, before.Height), all = MaxDiff(s.Height, before.Height);
-        Check(slid > 0.02 && slid < all * 0.8, $"after {slideFrames} frames it is part of the way ({slid:F2} of {all:F2} m)");
-        Check(al.HasArea, "and is still going");
-        Array.Fill(p.SlideStamp, -p.SlideRestFrames - 1);
-        var sm = before.Clone();
-        var am = active0;
-        for (int frame = 1; frame <= slideFrames; frame++)
-            RunWindowed(p, sm, orig, sand, ref am, 4, 1.0 / 240.0, frame);
-        d = Compare(sm, sl);
-        Check(d == 0.0, $"the same through moving windows (max difference {d:E1} m)");
-        CheckLayers(sm, sl);
-
-        Console.WriteLine("windowed, like the game");
-        var sw = before.Clone();
-        var aw = active0;
-        int wpasses = RunWindowed(p, sw, orig, sand, ref aw, 100000);
-        d = Compare(sw, s);
-        Check(!aw.HasArea && d == 0.0, $"same result through moving windows ({wpasses} passes, max difference {d:E1} m)");
-        CheckLayers(sw, s);
-
-        double worst = 0;
-        foreach (int mg in new[] { 2, 8, 64 })
-        {
-            Margin = mg;
-            var sx = before.Clone();
-            var ax = active0;
-            RunWindowed(p, sx, orig, sand, ref ax, 100000);
-            worst = Math.Max(worst, Compare(sx, s));
-        }
-        Margin = 24;
-        Check(worst == 0.0, $"and with tight or loose windows (max difference {worst:E1} m)");
-        Console.WriteLine("speed");
-        for (int run = 0; run < 3; run++)
-        {
-            var sp = before.Clone();
-            var ap = active0;
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            int spPasses = SettleCore.Run(p, Whole(p, sp, orig, sand), ref ap, out _, 100000);
-            watch.Stop();
-            if (run == 2)  // after the JIT has warmed up
-                Console.WriteLine($"  {spPasses} passes over the 65x65 test plot in {watch.Elapsed.TotalMilliseconds:F1} ms");
-        }
-
+        Settling(path);
+        DigAndTip(path);
         if (failures == 0) Console.WriteLine("ALL TESTS PASSED");
         return failures > 0 ? 1 : 0;
     }
