@@ -119,6 +119,8 @@ func _ready() -> void:
 	_j_stick.push = stick_push
 	_j_bucket.push = bucket_push
 	_j_tilt.push = bucket_push
+	loader_soil.noise = noise
+	hoe_soil.noise = noise
 	loader_soil.capacity = loader_capacity
 	loader_soil.width = loader_bucket_width
 	loader_soil.edge_local = Vector3(0.0, -0.38, -loader_bucket_depth)
@@ -361,6 +363,8 @@ func _drive(throttle: float, steer_in: float, free: float, delta: float) -> void
 		if not _try_move(global_position + fwd * speed * delta, yaw, blend):
 			speed = 0.0
 	_wheel_phase += speed * delta
+	if speed != 0.0:
+		_roll_noise(speed, speed)
 	for k in 4:
 		var radius := front_wheel_radius if k < 2 else rear_wheel_radius
 		_wheels[k].rotation.x = -_wheel_phase / radius

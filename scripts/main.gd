@@ -45,6 +45,7 @@ func _ready() -> void:
 			c.remember_pose()
 	terrain.save_ground()
 	$SoilParticles.audio = $MachineAudio
+	terrain.soil_slid.connect($MachineAudio.soil_slid)
 	$SoundSettings.changed.connect(func() -> void:
 		if not menu.is_open():
 			hud.notice($SoundSettings.text(), 1.5))

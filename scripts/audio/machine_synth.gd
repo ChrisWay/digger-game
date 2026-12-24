@@ -11,10 +11,10 @@ extends RefCounted
 ##   roar with the revs.
 ## - Hydraulics: the pump's whine follows the engine and gets louder with the
 ##   oil flow; the valves hiss, and squeal when a relief valve blows.
-## - Soil: a low rumble when material lands.
 ## - A roller's drum: the thud of its shaking weight.
 ##
-## Doesn't play anything itself: see [MachineAudio].
+## What the machine does to the ground is [GroundSynth]. Neither plays anything
+## itself: see [MachineAudio].
 
 const RATE := 22050.0
 const NOISE_SIZE := 65536
@@ -51,8 +51,7 @@ var _out := PackedVector2Array()
 var _flow := 0.0
 var _relief := 0.0
 var _drum := 0.0
-var _soil := 0.0
-var _was := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+var _was := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 
 # Oscillators and filters.
 var _fire := 0.0
@@ -65,8 +64,6 @@ var _due := 1.0      ## when the next cylinder fires, in firings
 var _grain := 0.0
 var _tick := 0.0
 var _fan := 0.0
-var _rumble := 0.0
-var _rumble2 := 0.0
 var _last_noise := 0.0
 var _pump_phase := 0.0
 var _turbo_phase := 0.0
@@ -78,13 +75,18 @@ var _coef := PackedFloat32Array()  ## gain, c1 and c2 of each resonator
 
 
 func _init() -> void:
+	set_voice(voice)
+
+
+## [constant NOISE_SIZE] random numbers in -1..1, quicker to look up than to make.
+static func noise() -> PackedFloat32Array:
 	if _noise.is_empty():
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 1
 		_noise.resize(NOISE_SIZE)
 		for k in NOISE_SIZE:
 			_noise[k] = rng.randf_range(-1.0, 1.0)
-	set_voice(voice)
+	return _noise
 
 
 ## Changes to another machine, ticking over.
@@ -120,25 +122,22 @@ func _add_ring(hz: float, width: float) -> void:
 	_coef.append_array([(1.0 - r * r) * sin(w), 2.0 * r * cos(w), r * r])
 
 
-## Soil landed, m^3.
-func soil_landed(volume: float) -> void:
-	_soil = minf(_soil + volume * 8.0, 1.5)
-
-
 ## Catches up with what the machine has been doing for [param delta] seconds.
 func advance(delta: float) -> void:
 	revs.step(voice, load, working, pedal, delta)
 	_flow = lerpf(_flow, flow, clampf(delta * 10.0, 0.0, 1.0))
 	_relief = lerpf(_relief, relief, clampf(delta * 14.0, 0.0, 1.0))
 	_drum = lerpf(_drum, drum, clampf(delta * 6.0, 0.0, 1.0))
-	_soil = maxf(_soil - delta * 1.5, 0.0)
 
 
-## Makes the next [param frames] samples.
-func render(frames: int) -> PackedVector2Array:
+## Makes the next [param frames] samples, with the samples in [param bed] (if
+## there are any) added under them.
+func render(frames: int, bed := PackedFloat32Array()) -> PackedVector2Array:
 	_out.resize(frames)
 	if frames <= 0:
 		return _out
+	if bed.size() != frames:
+		bed.resize(frames)
 	var rpm := revs.rpm
 	var fast := clampf(rpm / voice.work_rpm, 0.0, 1.3)
 	var burn := revs.fuel
@@ -149,7 +148,6 @@ func render(frames: int) -> PackedVector2Array:
 		voice.fan_level * fast * fast,
 		voice.pump_level * (0.12 + 0.88 * _flow) * fast,
 		voice.hiss_level * (0.25 * _flow + _relief),
-		_soil,
 		voice.turbo_level * burn * fast * fast,
 	])
 	var step := PackedFloat32Array()
@@ -160,19 +158,17 @@ func render(frames: int) -> PackedVector2Array:
 	var fan_level := _was[2]
 	var pump_level := _was[3]
 	var hiss_level := _was[4]
-	var soil_level := _was[5]
-	var turbo_level := _was[6]
+	var turbo_level := _was[5]
 	_was = now
 	var d_level := step[0]
 	var d_puff := step[1]
 	var d_fan := step[2]
 	var d_pump := step[3]
 	var d_hiss := step[4]
-	var d_soil := step[5]
-	var d_turbo := step[6]
+	var d_turbo := step[5]
 
 	# Local copies: members are slow to reach.
-	var noise := _noise
+	var noise := noise()
 	var pump_wave := _pump_wave
 	var g0 := _coef[0] * voice.pipe_level[0]
 	var a0 := _coef[1]
@@ -210,8 +206,6 @@ func render(frames: int) -> PackedVector2Array:
 	var tone := 1.0 - voice.grit * 0.35
 	var grit := voice.grit
 	var fan := _fan
-	var rumble := _rumble
-	var rumble2 := _rumble2
 	var last := _last_noise
 	var pump_at := _pump_phase
 	var turbo := _turbo_phase
@@ -238,7 +232,6 @@ func render(frames: int) -> PackedVector2Array:
 		fan_level += d_fan
 		pump_level += d_pump
 		hiss_level += d_hiss
-		soil_level += d_soil
 		turbo_level += d_turbo
 		at = (at + 1) & 65535
 		var n := noise[at]
@@ -280,16 +273,12 @@ func render(frames: int) -> PackedVector2Array:
 		z4 = y4
 		y4 = y
 		fan += (n - fan) * 0.12
-		rumble += (n - rumble) * 0.03
-		rumble2 += (rumble - rumble2) * 0.08
 		pump_at += d_pump_at
 		if pump_at >= 4096.0:
 			pump_at -= 4096.0
 		var s := (y0 + y1 + y2) * 1.5 + (y3 + y4) * 1.7 + fan * fan_level * 0.5 \
 				+ pump_wave[int(pump_at)] * pump_level * 0.18 + (n - last) * hiss_level * 0.09
 		last = n
-		if soil_level > 0.001:
-			s += (rumble2 * 2.6 + fan * 0.3) * soil_level
 		if turbo_level > 0.001:
 			turbo += d_turbo_at
 			s += sin(turbo) * turbo_level * 0.12
@@ -303,7 +292,7 @@ func render(frames: int) -> PackedVector2Array:
 			# A heavy thump each turn, with the frame rattling along.
 			var t := 1.0 - shake
 			s += (sin(TAU * shake) * 0.5 + sin(TAU * shake * 3.0) * 0.35 * t + n * t * t * t * t * 0.22) * drum_level
-		s = tanh(s * level)
+		s = tanh(s * level + bed[i])
 		_out[i] = Vector2(s, s)
 	_fire = fire
 	_puff = puff
@@ -314,8 +303,6 @@ func render(frames: int) -> PackedVector2Array:
 	_grain = grain
 	_tick = tick
 	_fan = fan
-	_rumble = rumble
-	_rumble2 = rumble2
 	_last_noise = last
 	_pump_phase = pump_at
 	_turbo_phase = fmod(turbo, TAU)

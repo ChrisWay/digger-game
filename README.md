@@ -497,7 +497,7 @@ isn't opened or changed, and the menu says why.
 ## Sound
 
 The sound is synthesised on the fly, so there are no audio files. What you hear
-is the machine you are driving:
+is the machine you are driving and what it does to the ground:
 
 - `EngineVoice` holds what makes each machine sound like itself: a three
   cylinder mini digger, a four cylinder backhoe loader and roller, and a big six
@@ -507,10 +507,19 @@ is the machine you are driving:
   labour, and four seconds after you let go of the levers it drops to idle. The
   backhoe loader has a foot throttle instead while you drive it.
 - `MachineSynth` turns that into samples: rough, uneven exhaust puffs ringing the
-  silencer, combustion knock and valve gear rattle, fan, pump whine, valve hiss, a squeal when a relief valve
-  blows (a ram held at its end stop, or stalled in hard ground), the roller's
-  drum and a rumble when soil lands.
-- `MachineAudio` plays it. It keeps only about 40 ms of sound waiting at 60
+  silencer, combustion knock and valve gear rattle, fan, pump whine, valve hiss,
+  a squeal when a relief valve blows (a ram held at its end stop, or stalled in
+  hard ground) and the roller's vibrating drum.
+- `GroundNoise` is what a machine reports about the ground: what its bucket or
+  blade is scraping through and how fast, how its tracks or wheels are rolling,
+  and knocks when the bucket or the whole machine comes down.
+- `GroundSynth` turns that into samples, along with soil landing and banks
+  sliding. Loose soil is a shower of grains: sand hisses, gravel rattles, topsoil
+  crumbles and clay thuds, all duller when wet. Digging is a deep growl that
+  heaves as lumps tear loose, and only gravel crackles. The bucket's steel rings,
+  an empty truck booms, steel tracks clank and squeak, rubber tracks and tyres
+  thrum, and the roller's drum rumbles. Soil further away is quieter.
+- `MachineAudio` plays it all. It keeps only about 40 ms of sound waiting at 60
   frames a second, so the sound follows the levers. If the frame rate drops it
   keeps more, so it doesn't break up.
 - `SoundSettings` is the volume and mute, saved in `user://sound.cfg`.
@@ -570,7 +579,7 @@ scripts/career/          Levels, unlocking, stars and saved progress
 scripts/site/            Saved free dig sites
 scripts/training/        Training lessons and their steps
 scripts/world/           Weather (rain, wetness), water and pumps, track and tyre marks, scenery
-scripts/audio/           Procedural machine sound, volume and mute
+scripts/audio/           Procedural machine and ground sound, volume and mute
 scripts/ui/              HUD, help, level menu, lesson panel and control diagram
 tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
 ```
