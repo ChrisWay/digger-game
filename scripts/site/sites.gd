@@ -34,6 +34,7 @@ var _problems: Array[String] = []  ## why each file can't be opened, or ""
 var _task := -1  ## background write, or -1
 var _task_slot := -1
 var _task_error := ""
+var _before := []  ## what _info and _problems had for that slot, in case it fails
 
 
 func _ready() -> void:
@@ -107,6 +108,8 @@ func latest() -> int:
 ## Nothing in it may change afterwards, so it has to hold copies.
 func save_site(slot: int, about: Dictionary, things: Dictionary) -> void:
 	finish_writing()
+	# The menu shows it as saved at once.
+	_before = [_info[slot], _problems[slot]]
 	_info[slot] = about
 	_problems[slot] = ""
 	_task_slot = slot
@@ -121,6 +124,9 @@ func finish_writing() -> void:
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
 	if _task_error != "":
+		# The file there, if any, is still the one from before.
+		_info[_task_slot] = _before[0]
+		_problems[_task_slot] = _before[1]
 		push_warning("Couldn't save %s: %s" % [path(_task_slot), _task_error])
 		write_failed.emit(_task_slot, _task_error)
 
@@ -211,4 +217,5 @@ func _write(to: String, about: Dictionary, things: Dictionary) -> void:
 		err = DirAccess.rename_absolute(ProjectSettings.globalize_path(to + ".tmp"),
 				ProjectSettings.globalize_path(to))
 	if err != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(to + ".tmp"))
 		_task_error = error_string(err)

@@ -446,9 +446,9 @@ func _try_move(new_pos: Vector3, new_yaw: float, blend: float, dragged := false)
 	_follow_ground(blend)
 	var after := maxf(absf(_pitch), absf(_roll))
 	if after > deg_to_rad(max_climb_deg) and after > before:
-		global_position = old_pos
-		_yaw = old_yaw
-		_follow_ground(1.0)
+		# Easing onto the ground, as ever: all at once is a jolt.
+		_restore_pose(old_pose, old_yaw)
+		_follow_ground(blend)
 		return false
 	if not dragged and _terrain.water:
 		# It won't go in over its engine, but can always get to shallower water.

@@ -58,6 +58,11 @@ func _ready() -> void:
 		_results_wait = RESULTS_AFTER)
 	_career.level_started.connect(func(_l: Level) -> void: _hide_results())
 	_career.level_left.connect(_hide_results)
+	_sites.write_failed.connect(func(slot: int, why: String) -> void:
+		if is_open():
+			_refresh()
+			_describe_site(slot)
+			_about_text.text = "Site %d couldn't be saved: %s" % [slot + 1, why])
 	_build_menu()
 	_build_results()
 	_sound.changed.connect(_refresh_sound)

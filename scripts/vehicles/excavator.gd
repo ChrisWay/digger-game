@@ -61,6 +61,8 @@ var slew := 0.0
 var boom := 25.0
 var stick := -95.0
 var bucket := -60.0
+var _blade_was := Vector3.ZERO  ## where the blade was in the last step
+var _blade_known := false
 var blade_height := 0.15  ## blade bottom relative to the tracks' ground line
 var bucket_soil := BucketSoil.new()
 var fill: float:
@@ -92,6 +94,8 @@ var _track_run: Array[float] = [0.0, 0.0]
 
 const BLADE_MIN := -0.25
 const BLADE_MAX := 0.4
+const BLADE_TALL := 0.32  ## m
+const BLADE_CUT := 0.22   ## it clears the ground this far around its edge, m
 ## Where the push arms and the ram pin to the blade, in its space.
 const BLADE_LUG := Vector3(0.0, 0.14, 0.07)
 ## The foot of the boom's ram, from the boom's pivot (m, on a mini digger).
@@ -335,7 +339,7 @@ func _physics_process(delta: float) -> void:
 	_update_stability(delta)
 	bucket_soil.update(_bucket, _terrain, _particles, delta)
 	if _blade:
-		_blade_soil(_travel)
+		_blade_soil(delta)
 	_end_frame(delta)
 	_update_rams()
 
@@ -348,6 +352,7 @@ func _stop_joints() -> void:
 func _reset_motion() -> void:
 	super()
 	_stop_joints()
+	_blade_known = false
 	_travel = 0.0
 	_spin = 0.0
 
@@ -490,8 +495,24 @@ func _blade_freedom(dir: Vector3, turn_sign: float) -> float:
 	return 1.0 / (1.0 + 1.5 * worst * worst)
 
 
-## Dozer blade: anything above the blade's cutting edge is pushed ahead of it.
-func _blade_soil(drive: float) -> void:
+## Dozer blade: what it sweeps through above its cutting edge is pushed along
+## ahead of it, whichever way it moves: forward, back, or sideways when the
+## machine turns.
+func _blade_soil(delta: float) -> void:
+	var at := _blade.global_position
+	var moved := at - _blade_was if _blade_known else Vector3.ZERO
+	_blade_was = at
+	_blade_known = true
+	var flat := Vector3(moved.x, 0.0, moved.z)
+	var side := _blade.global_basis.x.normalized()
+	var face := -_blade.global_basis.z.normalized()
+	# Soil higher than the blade runs over the top of it, and pressed down it only
+	# cuts as deep as it goes.
+	var swept := BLADE_TALL * (blade_width * absf(flat.dot(face)) + 2.0 * BLADE_CUT * absf(flat.dot(side))) \
+			+ blade_width * 2.0 * BLADE_CUT * maxf(-moved.y, 0.0)
+	var limit := minf(swept, blade_width * BLADE_TALL * 0.25)
+	if limit < 1e-6:
+		return
 	var n := 4
 	var cut_total := 0.0
 	var solid := 0.0
@@ -500,17 +521,23 @@ func _blade_soil(drive: float) -> void:
 		var x := (float(k) / (n - 1) - 0.5) * (blade_width - 0.25)
 		var p := _blade.global_transform * Vector3(x, 0.0, -0.05)
 		if _terrain.get_height_at(p) > p.y + 0.01:
-			var c := _terrain.carve(p, 0.22, p.y, INF, cut_mix)
+			var c := _terrain.carve(p, BLADE_CUT, p.y, limit / n, cut_mix)
 			cut_total += c.x
 			solid += c.y
 	if cut_total <= 0.0:
 		return
-	noise.steel(cut_mix, absf(drive) * drive_speed, solid / cut_total)
-	# Spoil rolls off the front of a forward-moving blade, or the back when
-	# reversing over a heap.
-	var dir := -1.0 if drive >= 0.0 else 1.0
-	var ahead := _blade.global_transform * Vector3(0.0, 0.0, 0.35 * dir)
-	_terrain.deposit(ahead, blade_width * 0.45, cut_total, cut_mix)
+	noise.steel(cut_mix, flat.length() / maxf(delta, 1e-4), solid / cut_total)
+	# All along the side that pushes, and clear of the next cut, or the same soil
+	# would be cut and dropped again on the spot.
+	var dir := flat.normalized() if flat.length() > absf(moved.y) * 0.3 else Vector3(face.x, 0.0, face.z).normalized()
+	var along := dir.cross(Vector3.UP)
+	var spill := maxf(BLADE_CUT, 1.4 * pow(cut_total, 1.0 / 3.0))
+	var ahead := at + dir * (blade_width * 0.5 * absf(dir.dot(side)) + BLADE_CUT + spill + 0.05)
+	var wide := maxf(blade_width * absf(along.dot(side)), spill)
+	var spots := maxi(1, ceili(wide / spill))
+	for k in spots:
+		var off := (float(k) + 0.5) / spots - 0.5
+		_terrain.deposit(ahead + along * off * wide, spill, cut_total / spots, cut_mix)
 
 
 # --------------------------------------------------------------------------

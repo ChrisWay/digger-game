@@ -251,6 +251,7 @@ func _run() -> void:
 	main.save_site()
 	sites.finish_writing()
 	check(told.size() == 1, "says so when it can't save: %s" % str(told))
+	check(not sites.used(4) and sites.info(4).is_empty(), "and doesn't show the site as saved")
 	sites.dir = folder
 
 	for k in DirAccess.get_files_at(folder):
