@@ -52,11 +52,11 @@ func _physics_process(_dt: float) -> bool:
 			if sf == 1:
 				hoe.teleport(Vector3(-30, 0, 0), 0.0)
 			if sf == 60:
-				before = t.height.duplicate()
+				before = t.read_all("height")
 				hoe.rear_mode = true
 			if sf == 120:
 				check(hoe.braced(), "down after a second")
-				check(t.height == before, "firm ground stays as it is")
+				check(t.read_all("height") == before, "firm ground stays as it is")
 				check(absf(foot(0).y - t.get_height_at(foot(0))) < 0.03, "with the feet on it")
 				hoe.rear_mode = false
 				next()
@@ -68,19 +68,19 @@ func _physics_process(_dt: float) -> bool:
 				t.settle_fully()
 			if sf == 60:
 				t.settle_fully()
-				before = t.height.duplicate()
+				before = t.read_all("height")
 				v0 = t.soil_volume()
 				hoe.rear_mode = true
 			if sf == 150:
 				for k in 2:
 					var i: int = t._idx(roundi(t._world_to_grid(foot(k)).x), roundi(t._world_to_grid(foot(k)).y))
-					check(before[i] - t.height[i] > 0.03, "foot %d sinks %.0f mm into loose soil"
-							% [k + 1, (before[i] - t.height[i]) * 1000.0])
+					check(before[i] - t._ground.Value("height", i) > 0.03, "foot %d sinks %.0f mm into loose soil"
+							% [k + 1, (before[i] - t._ground.Value("height", i)) * 1000.0])
 					check(absf(foot(k).y - t.get_height_at(foot(k))) < 0.03, "and rests on it")
 				check(absf(t.soil_volume() - v0) < 1e-3, "no soil lost or gained")
-				before = t.height.duplicate()
+				before = t.read_all("height")
 			if sf == 240:
-				check(t.height == before, "and then it stays put")
+				check(t.read_all("height") == before, "and then it stays put")
 				next()
 		2:  # a mini digger drives at a foot from the side
 			if sf == 1:

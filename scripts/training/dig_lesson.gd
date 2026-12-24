@@ -23,4 +23,4 @@ func _build_markers() -> void:
 
 
 func _make_steps() -> Array[LessonStep]:
-	return _dig_cycle(_bay, BAY_RADIUS * 0.8, 0.5, func() -> float: return _loose_in(_cells), 0.02, TOTAL, "the bay")
+	return _dig_cycle(_bay, BAY_RADIUS * 0.8, 0.5, func() -> float: return terrain.loose_volume(_cells), 0.02, TOTAL, "the bay")

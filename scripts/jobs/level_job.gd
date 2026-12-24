@@ -19,8 +19,8 @@ func _survey() -> void:
 func start() -> void:
 	super()
 	var sum := 0.0
-	for i in _cells:
-		sum += terrain.height[i]
+	for h in terrain.read("height", _cells):
+		sum += h
 	target_level = sum / maxf(_cells.size(), 1)
 
 
@@ -49,8 +49,8 @@ func _measure() -> float:
 	var ok := 0
 	_high = 0
 	_low = 0
-	for i in _cells:
-		var d := terrain.height[i] - target_level
+	for h in terrain.read("height", _cells):
+		var d := h - target_level
 		if absf(d) <= tolerance:
 			ok += 1
 		elif d > 0.0:

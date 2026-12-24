@@ -28,9 +28,11 @@ func _build_markers() -> void:
 					SIZE.x * SIZE.y * LAYER / (n * 2.0), Soil.pure(Soil.TOPSOIL))
 	terrain.settle_fully()
 	_cells.clear()
-	for i in _cells_in_rect(_centre, SIZE):
-		if terrain.loose[i] >= COUNTED:
-			_cells.append(i)
+	var strip := _cells_in_rect(_centre, SIZE)
+	var loose := terrain.read("loose", strip)
+	for k in strip.size():
+		if loose[k] >= COUNTED:
+			_cells.append(strip[k])
 	for x: float in [-1.0, 1.0]:
 		for z: float in [-0.5, 0.5]:
 			_peg(_centre + Vector3(x * (SIZE.x * 0.5 + 0.5), 0.0, z * SIZE.y), 1.0)
@@ -38,8 +40,10 @@ func _build_markers() -> void:
 
 func _packed() -> float:
 	var ok := 0
-	for i in _cells:
-		if terrain.loose[i] < 0.02 or terrain.compaction[i] >= TARGET:
+	var loose := terrain.read("loose", _cells)
+	var compaction := terrain.read("compaction", _cells)
+	for k in _cells.size():
+		if loose[k] < 0.02 or compaction[k] >= TARGET:
 			ok += 1
 	return float(ok) / maxf(_cells.size(), 1)
 

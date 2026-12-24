@@ -1,28 +1,16 @@
 // The vertices of one chunk of ground and what its soil looks like: its colour
 // (with how much grass covers it in alpha), and how lumpy and how loose it is, for
-// terrain.gdshader. No Godot types, like SettleCore.cs.
+// terrain.gdshader. No Godot types, like SoilGrid.cs.
 
 namespace DiggerGame
 {
-    /// <summary>What the soils look like, from Soil (soil.gd), and the grid.</summary>
+    /// <summary>What the soils look like, from Soil (soil.gd).</summary>
     public class ChunkLook
     {
         /// <summary>Red, green and blue of each material, one after the other.</summary>
         public float[] Loose = new float[12], Solid = new float[12];
         public float[] Lumps = new float[4];
         public double CoverDepth;
-    }
-
-    /// <summary>
-    /// The rows of ground a chunk is built from: every step-th one, from one
-    /// before the chunk to one after it, each from column X0 on and W wide.
-    /// Rows and columns past the edge of the site repeat the outermost one.
-    /// </summary>
-    public class ChunkRows
-    {
-        public int X0, W;
-        public float[] Height, Loose, LooseMat, LayerMat, Compaction, Orig;
-        public byte[] LayerCount, Grass, SandMask;
     }
 
     /// <summary>The vertices: three, three, four and two numbers each.</summary>
@@ -39,8 +27,7 @@ namespace DiggerGame
         /// Builds the chunk whose first column is (firstX, firstZ), with side
         /// vertices along each side, step columns apart.
         /// </summary>
-        public static ChunkSurface Build(SettleParams p, ChunkLook look, ChunkRows rows, int firstX, int firstZ,
-            int side, int step)
+        public static ChunkSurface Build(SoilGrid g, ChunkLook look, int firstX, int firstZ, int side, int step)
         {
             int count = side * side + 4 * side;
             var s = new ChunkSurface
@@ -48,14 +35,16 @@ namespace DiggerGame
                 Verts = new float[count * 3], Normals = new float[count * 3],
                 Colors = new float[count * 4], Texture = new float[count * 2],
             };
-            double half = p.Cells * 0.5, cell = p.CellSize;
-            var height = rows.Height;
+            double half = g.Cells * 0.5, cell = g.CellSize;
+            var height = g.Height;
             var mix = new double[4];
             int k = 0;
             for (int lz = 0; lz < side; lz++)
             {
-                int row = (lz + 1) * rows.W - rows.X0;
                 int z = firstZ + lz * step;
+                // The slope at the edge of the site is measured on one side only.
+                int row = z * g.Side, north = System.Math.Max(z - step, 0) * g.Side,
+                    south = System.Math.Min(z + step, g.Cells) * g.Side;
                 for (int lx = 0; lx < side; lx++, k++)
                 {
                     int x = firstX + lx * step;
@@ -65,22 +54,22 @@ namespace DiggerGame
                     s.Verts[k * 3 + 1] = (float)h;
                     s.Verts[k * 3 + 2] = (float)((z - half) * cell);
                     double nx = (double)height[row + System.Math.Max(x - step, 0)]
-                        - height[row + System.Math.Min(x + step, p.Cells)];
-                    double ny = 2.0 * cell * step;
-                    double nz = (double)height[i - rows.W] - height[i + rows.W];
-                    double length = System.Math.Sqrt(nx * nx + ny * ny + nz * nz);
-                    ny /= length;
+                        - height[row + System.Math.Min(x + step, g.Cells)];
+                    double up = 2.0 * cell * step;
+                    double nz = (double)height[north + x] - height[south + x];
+                    double length = System.Math.Sqrt(nx * nx + up * up + nz * nz);
+                    up /= length;
                     s.Normals[k * 3] = (float)(nx / length);
-                    s.Normals[k * 3 + 1] = (float)ny;
+                    s.Normals[k * 3 + 1] = (float)up;
                     s.Normals[k * 3 + 2] = (float)(nz / length);
-                    if (rows.Grass[i] == 1 && ny > 0.8)
+                    if (g.Grass[i] == 1 && up > 0.8)
                     {
                         for (int c = 0; c < 3; c++)
                             s.Colors[k * 4 + c] = look.Solid[c];
                         s.Colors[k * 4 + 3] = 1.0f;
                         continue;
                     }
-                    Soil(p, look, rows, s, i, k, h, mix);
+                    Soil(g, look, s, i, k, mix);
                 }
             }
             // Skirt.
@@ -110,35 +99,34 @@ namespace DiggerGame
         /// Colour, lumpiness and looseness of column i: the native layer, covered
         /// by whatever loose mix is on top.
         /// </summary>
-        private static void Soil(SettleParams p, ChunkLook look, ChunkRows rows, ChunkSurface s, int i, int k, double h,
-            double[] mix)
+        private static void Soil(SoilGrid grid, ChunkLook look, ChunkSurface s, int i, int k, double[] mix)
         {
-            double loose = rows.Loose[i];
-            int native = SettleCore.MaterialAt(p, rows.Orig[i], rows.SandMask[i], h - loose - 0.01);
+            double loose = grid.Loose[i];
+            int native = grid.NativeUnder(i);
             double r = look.Solid[native * 3], g = look.Solid[native * 3 + 1], b = look.Solid[native * 3 + 2];
             double lump = look.Lumps[native], free = 0.0;
             if (loose > 1e-4)
             {
                 // From the lowest layer that shows up to the one on top.
-                int count = rows.LayerCount[i], first = count;
-                int at = i * SettleCore.Layers * 4;
+                int count = grid.LayerCount[i], first = count;
+                int at = i * SoilGrid.Layers * 4;
                 while (first > 0)
                 {
                     int q = at + (first - 1) * 4;
-                    if ((double)rows.LayerMat[q] + rows.LayerMat[q + 1] + rows.LayerMat[q + 2] + rows.LayerMat[q + 3]
+                    if ((double)grid.LayerMat[q] + grid.LayerMat[q + 1] + grid.LayerMat[q + 2] + grid.LayerMat[q + 3]
                         >= look.CoverDepth)
                         break;
                     first--;
                 }
-                double shade = 1.0 - rows.Compaction[i] * 0.18;
+                double shade = 1.0 - grid.Compaction[i] * 0.18;
                 for (int j = first; j <= count; j++)
                 {
                     for (int m = 0; m < 4; m++)
                     {
-                        mix[m] = j > 0 ? rows.LayerMat[at + (j - 1) * 4 + m] : rows.LooseMat[i * 4 + m];
+                        mix[m] = j > 0 ? grid.LayerMat[at + (j - 1) * 4 + m] : grid.LooseMat[i * 4 + m];
                         if (j == 0)
                             for (int on = 0; on < count; on++)
-                                mix[m] -= rows.LayerMat[at + on * 4 + m];
+                                mix[m] -= grid.LayerMat[at + on * 4 + m];
                     }
                     double lr = 0.0, lg = 0.0, lb = 0.0, total = 0.0, lumps = 0.0;
                     for (int m = 0; m < 4; m++)
@@ -159,7 +147,7 @@ namespace DiggerGame
                     b += (lb * share * shade - b) * over;
                     lump += (lumps * share - lump) * over;
                 }
-                free = System.Math.Clamp(loose / 0.06, 0.0, 1.0) * (1.0 - rows.Compaction[i]);
+                free = System.Math.Clamp(loose / 0.06, 0.0, 1.0) * (1.0 - grid.Compaction[i]);
                 s.Spoil = true;
             }
             s.Colors[k * 4] = (float)r;

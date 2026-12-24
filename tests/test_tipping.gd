@@ -38,13 +38,13 @@ func sculpt(c: Vector3, half: float, deg: float) -> void:
 		for x in range(int(g0.x), int(g1.x) + 1):
 			var i: int = t._idx(x, z)
 			var wx: float = (x - (g0.x + g1.x) * 0.5) * t.cell_size
-			t.height[i] = wx * k
-			t.orig[i] = t.height[i]
-			t.loose[i] = 0.0
-			t.compaction[i] = 0.0
+			t._ground.SetValue("height", i, wx * k)
+			t._ground.SetValue("orig", i, t._ground.Value("height", i))
+			t._ground.SetValue("loose", i, 0.0)
+			t._ground.SetValue("compaction", i, 0.0)
 			for m in Soil.COUNT:
-				t.loose_mat[i * 4 + m] = 0.0
-	t._touch(Rect2i(int(g0.x) - 1, int(g0.y) - 1, int(g1.x - g0.x) + 3, int(g1.y - g0.y) + 3))
+				t._ground.SetValue("loose_mat", i * 4 + m, 0.0)
+	t._ground.Touch(Rect2i(int(g0.x) - 1, int(g0.y) - 1, int(g1.x - g0.x) + 3, int(g1.y - g0.y) + 3))
 	t.settle_fully()
 
 
@@ -143,9 +143,9 @@ func _physics_process(_dt: float) -> bool:
 					for x in range(-20, edge):
 						var g: Vector2 = t._world_to_grid(Vector3(x * t.cell_size, 0, z * t.cell_size))
 						var i: int = t._idx(int(g.x), int(g.y))
-						t.height[i] = -1.5
-						t.orig[i] = -1.5
-				t._touch(Rect2i(0, 0, t.verts_per_side, t.verts_per_side))
+						t._ground.SetValue("height", i, -1.5)
+						t._ground.SetValue("orig", i, -1.5)
+				t._ground.Touch(Rect2i(0, 0, t.verts_per_side, t.verts_per_side))
 			if scene == 5 and sf == 120:
 				check(not d.tipped_over, "balances on one track with the arm forward (stability %d%%)" % roundi(d.stability * 100))
 				reach_out(d, 90.0)  # swing the arm out over the pit

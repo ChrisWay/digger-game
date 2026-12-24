@@ -34,7 +34,7 @@ func rise() -> float:
 	for z in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			var i: int = t._idx(x, z)
-			top = maxf(top, t.height[i] - before[i])
+			top = maxf(top, t._ground.Value("height", i) - before[i])
 	return top
 
 
@@ -72,7 +72,7 @@ func start(m, boom: float, stick: float, way: String, fill: float, loose: bool) 
 	var g: Vector2 = t._world_to_grid(at)
 	var r := int(ceil(size * 3.0 / t.cell_size))
 	area = Rect2i(int(g.x) - r, int(g.y) - r, r * 2, r * 2)
-	before = t.height.duplicate()
+	before = t.read_all("height")
 	highest = 0.0
 	v0 = total(m)
 	Input.action_press(way)

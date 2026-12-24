@@ -22,7 +22,7 @@ func _build_markers() -> void:
 	terrain.deposit(_heap, 0.5, HEAP, Soil.pure(Soil.TOPSOIL))
 	terrain.settle_fully()
 	_cells = _cells_in_circle(_heap, RADIUS)
-	_heaped = maxf(_loose_in(_cells), 0.01)
+	_heaped = maxf(terrain.loose_volume(_cells), 0.01)
 
 
 ## The bottom of the blade above the ground under it (m).
@@ -37,7 +37,7 @@ func _make_steps() -> Array[LessonStep]:
 				["blade_down"], func() -> float: return 1.0 if _blade_gap() < 0.05 else clampf(1.0 - _blade_gap() / 0.3, 0.0, 0.9)),
 		LessonStep.new("Push the heap", "Drive forward ({drive_forward}) and push the heap out of the ring. Back up and take another run if some is left.",
 				["drive_forward", "drive_back", "turn_left", "turn_right"],
-				func() -> float: return (1.0 - _loose_in(_cells) / _heaped) / 0.65)
+				func() -> float: return (1.0 - terrain.loose_volume(_cells) / _heaped) / 0.65)
 				.with_begin(func() -> void: _show_spot(_heap, RADIUS))
 				.with_hint("If the tracks bog down, the blade is too deep: raise it a touch ({blade_up})."),
 		LessonStep.new("Raise the blade", "Raise the blade all the way ({blade_up}) so it doesn't drag.",

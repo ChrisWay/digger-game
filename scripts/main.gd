@@ -6,7 +6,9 @@ extends Node3D
 ## Everything a saved site has to remember is a node with two methods:
 ## save_state() returns a Dictionary of plain values (copies, as it is written in
 ## the background), and load_state() puts that back, or makes the thing as new when
-## given an empty one. To save something new, add it to [constant ON_SITE].
+## given an empty one. To save something new, add it to [constant ON_SITE]. If making
+## that Dictionary takes long, save_state_later() can return a Callable that does it
+## in the background.
 
 ## Things on the ground besides the machines, in the order they are put back.
 ## A level or a reset makes them as new.
@@ -148,7 +150,8 @@ func save_site() -> void:
 	_since_save = 0.0
 	var things := {"View": {"machine": String(active.name), "mode": rig.mode}}
 	for id in _saved_things():
-		things[id] = get_node(id).save_state()
+		var node := get_node(id)
+		things[id] = node.save_state_later() if node.has_method("save_state_later") else node.save_state()
 	var picture := _picture()
 	if picture.is_empty():
 		picture = sites.info(sites.open_slot).get("picture", picture)

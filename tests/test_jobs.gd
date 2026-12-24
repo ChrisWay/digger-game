@@ -40,8 +40,8 @@ func _physics_process(_dt: float) -> bool:
 			and absf(mat.get_shader_parameter("grade_level") - g.level) < 1e-4, "terrain shader shows the level")
 	for i in job._cells:
 		var target: float = job.level - 0.02
-		if t.height[i] > target:
-			t._remove(i, t.height[i] - target, [])
+		if t._ground.Value("height", i) > target:
+			t._ground.Remove(i, t._ground.Value("height", i) - target)
 	job._check_timer = 0.0
 	job._physics_process(0.016)
 	check(job.done, "complete once the pit is at depth (%d%%)" % roundi(job.progress * 100))
@@ -67,7 +67,7 @@ func _physics_process(_dt: float) -> bool:
 	lj._physics_process(0.016)
 	var start_p := lj.progress
 	for i in lj._cells:
-		t.height[i] = lj.target_level
+		t._ground.SetValue("height", i, lj.target_level)
 	lj._check_timer = 0.0
 	lj._physics_process(0.016)
 	check(start_p < 0.9, "natural ground isn't level (%d%%)" % roundi(start_p * 100))
@@ -100,12 +100,12 @@ func _physics_process(_dt: float) -> bool:
 	cj._physics_process(0.016)
 	var fill := 0.0
 	for i in cj._cells:
-		fill += t.loose[i]
+		fill += t._ground.Value("loose", i)
 	fill /= maxf(cj._cells.size(), 1)
 	check(fill > 0.15, "fill spread on the pad (mean %.0f cm)" % (fill * 100.0))
 	check(cj.progress < 0.2, "starts uncompacted (%d%%)" % roundi(cj.progress * 100))
 	for i in cj._cells:
-		t.compaction[i] = 1.0
+		t._ground.SetValue("compaction", i, 1.0)
 	cj._check_timer = 0.0
 	cj._physics_process(0.016)
 	check(cj.done, "complete once rolled")

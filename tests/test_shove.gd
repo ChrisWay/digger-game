@@ -45,7 +45,7 @@ func rise(m) -> float:
 	for z in range(int(g.y) - 30, int(g.y) + 30):
 		for x in range(int(g.x) - 30, int(g.x) + 30):
 			var i: int = t._idx(x, z)
-			top = maxf(top, t.height[i] - base[i])
+			top = maxf(top, t._ground.Value("height", i) - base[i])
 	return top
 
 
@@ -125,7 +125,7 @@ func _physics_process(_dt: float) -> bool:
 		if cases[0].size() > 3:
 			m.teleport(Vector3(35, 0, 30 if m.name == "MiniDigger" else -30), 0.0)
 			start_in_sand(m, cases[0][1], cases[0][3])
-		base = t.height.duplicate()
+		base = t.read_all("height")
 		m._reset_motion()
 		highest = 0.0
 		v0 = total()

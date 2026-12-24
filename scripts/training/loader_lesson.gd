@@ -58,6 +58,6 @@ func _make_steps() -> Array[LessonStep]:
 				.with_begin(func() -> void: _show_spot(_bay, BAY_RADIUS * 0.8))
 				.with_hint("Back up a good way first so you have room to turn. Go gently: a raised load makes the machine tippy."),
 		LessonStep.new("Tip it out", "Lift the bucket a bit higher ({boom_up}) and tip it out ({bucket_dump}).",
-				["boom_up", "bucket_dump"], func() -> float: return _loose_in(_cells, Soil.SAND) / 0.3)
+				["boom_up", "bucket_dump"], func() -> float: return terrain.loose_volume(_cells, Soil.SAND) / 0.3)
 				.with_begin(func() -> void: _show_spot(_bay, BAY_RADIUS * 0.8)),
 	]
