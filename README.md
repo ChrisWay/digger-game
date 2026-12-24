@@ -107,7 +107,7 @@ git push origin v0.1.0
 
 The build is described in `.github/workflows/windows-build.yml` and uses the **Windows**
 preset in `export_presets.cfg`. When you move to a newer Godot, change
-`GODOT_VERSION` in the first and the `Godot.NET.Sdk` version in `DiggerGame.csproj`.
+`GODOT_VERSION` in the first and in `tests.yml`, and the `Godot.NET.Sdk` version in `DiggerGame.csproj`.
 
 ## Running from source
 
@@ -529,35 +529,24 @@ is the machine you are driving and what it does to the ground:
 
 ## Tests
 
-Headless checks for the terrain (no soil made or lost, slopes, bulking, slide times), a
-full scripted dig cycle on the digger, and the jobs:
+There are headless checks for the ground (no soil made or lost, slopes, bulking, slide
+times), the machines, the jobs, the training levels, saved sites, water and sound.
+GitHub runs all of them on every pull request and every change to `main`
+(`.github/workflows/tests.yml`). To run them yourself (on Windows, in Git Bash):
 
 ```sh
-godot --headless --path . -s res://tests/test_terrain.gd
-godot --headless --path . -s res://tests/test_excavator.gd
-godot --headless --path . -s res://tests/test_jobs.gd
-godot --headless --path . -s res://tests/test_roller.gd
-godot --headless --path . -s res://tests/test_tipping.gd
-godot --headless --path . -s res://tests/test_native_bridge.gd
-godot --headless --path . -s res://tests/test_dig_resistance.gd
-godot --headless --path . -s res://tests/test_weight.gd
-godot --headless --path . -s res://tests/test_solids.gd
-godot --headless --path . -s res://tests/test_shove.gd
-godot --headless --fixed-fps 60 --path . -s res://tests/test_curl.gd
-godot --headless --fixed-fps 60 --path . -s res://tests/test_lessons.gd
-godot --headless --path . -s res://tests/test_menu.gd
-godot --headless --path . -s res://tests/test_water.gd
-godot --headless --path . -s res://tests/test_sites.gd
-godot --headless --path . -s res://tests/test_models.gd
-godot --headless --fixed-fps 60 --path . -s res://tests/test_marks.gd
-godot --headless --path . -s res://tests/test_chunk_mesh.gd
-godot --headless --path . -s res://tests/test_sound.gd
+tests/run_all.sh                          # everything, about 3 minutes
+tests/run_all.sh test_water test_sites    # just these
+godot --headless --path . -s res://tests/test_water.gd    # one, with all its output
 ```
+
+Set `GODOT` if Godot isn't called `godot` on your computer. The first lines of each
+test say what it checks, and how to run it alone.
 
 They need the C# part built first: open the project in Godot once, or run
 `godot --headless --path . --import` and `dotnet build DiggerGame.csproj`.
 
-The settling has plain .NET tests as well. The first command writes a plot of ground
+The settling has plain .NET tests as well, which `run_all.sh` includes. The first command writes a plot of ground
 to a file, and the second settles it and checks that it comes to rest with every
 slope gentle enough, that no soil is lost, and that small moving windows
 give the same ground as the whole plot at once:
