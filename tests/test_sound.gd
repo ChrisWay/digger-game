@@ -286,6 +286,24 @@ func _bright(x: PackedFloat32Array) -> float:
 	return sqrt(slope / all)
 
 
+## How spiky the high part of a sound is, 10 ms at a time: 3 is a smooth rush,
+## and much more is a crackle.
+func _crackle(x: PackedFloat32Array) -> float:
+	var sum := 0.0
+	var n := 0
+	for start in range(3, x.size() - 220, 220):
+		var two := 0.0
+		var four := 0.0
+		for k in range(start, start + 220):
+			# Three slopes on end leave only the high part.
+			var v := x[k] - 3.0 * x[k - 1] + 3.0 * x[k - 2] - x[k - 3]
+			two += v * v
+			four += v * v * v * v
+		sum += four * 220.0 / maxf(two * two, 1e-30)
+		n += 1
+	return sum / n
+
+
 func _some(material: int, amount: float) -> Array[float]:
 	var mix := Soil.empty()
 	mix[material] = amount
@@ -309,6 +327,10 @@ func _test_soils() -> void:
 		check(fast > slow + 3.0, "  scraped fast it is louder (%.1f dB) than slowly (%.1f dB)" % [fast, slow])
 	check(bright[Soil.CLAY] < bright[Soil.TOPSOIL] and bright[Soil.TOPSOIL] < bright[Soil.GRAVEL]
 			and bright[Soil.GRAVEL] < bright[Soil.SAND], "clay is dullest, then topsoil, gravel and sand")
+	for k in Soil.COUNT:
+		var cut := _crackle(_ground(m, func(g) -> void: g.scrape = _some(k, 0.8)))
+		check(cut > 5.0 if k == Soil.GRAVEL else cut < 4.0,
+				"digging %s %s (%.1f)" % [names[k], "crackles" if k == Soil.GRAVEL else "doesn't crackle like paper", cut])
 	var tip := _some(Soil.TOPSOIL, 0.002)
 	check(_loudness(_ground(m, func(g) -> void: g.soil_landed(tip, 1.0, 1.0)))
 			> _loudness(_ground(m, func(g) -> void: g.soil_landed(tip, 1.0, 0.0))) + 3.0, "an empty truck booms")

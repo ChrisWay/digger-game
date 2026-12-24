@@ -514,8 +514,9 @@ is the machine you are driving and what it does to the ground:
   blade is scraping through and how fast, how its tracks or wheels are rolling,
   and knocks when the bucket or the whole machine comes down.
 - `GroundSynth` turns that into samples, along with soil landing and banks
-  sliding. Each soil is a shower of grains: sand hisses, gravel rattles, topsoil
-  crumbles and clay thuds, all duller when wet. The bucket rings as it scrapes,
+  sliding. Loose soil is a shower of grains: sand hisses, gravel rattles, topsoil
+  crumbles and clay thuds, all duller when wet. Digging is a deep growl that
+  heaves as lumps tear loose, and only gravel crackles. The bucket's steel rings,
   an empty truck booms, steel tracks clank and squeak, rubber tracks and tyres
   thrum, and the roller's drum rumbles. Soil further away is quieter.
 - `MachineAudio` plays it all. It keeps only about 40 ms of sound waiting at 60
