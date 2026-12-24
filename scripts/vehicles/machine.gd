@@ -123,7 +123,9 @@ var _touch_local := Vector3.ZERO   ## and relative to the machine
 var _touch_ground := Vector3.ZERO  ## the same with the machine flat, before it moves
 var _touch_shift := Vector3.ZERO  ## how far moving the machine moved it
 var _touch_slip := Vector3.ZERO   ## how far tilting slid it along the ground
-var _prop_holds := false
+## How much of what it takes to hold the machine up the ground under the bucket
+## can bear (0..1).
+var _prop_share := 0.0
 ## From the last stability step, all with the machine flat on the ground.
 var _mass := 0.0
 var _com := Vector3.ZERO
@@ -164,6 +166,8 @@ const SOIL_GIVES := 0.35
 const DRAG_SPEED := 0.5
 ## Grip left with the machine reared up on its bucket (GUESS).
 const REARED_GRIP := 0.5
+## Fastest a bucket too deep in firm ground works back up out of it, m/s (GUESS).
+const RISE_SPEED := 0.6
 const TIPPED_REST := deg_to_rad(80.0)
 
 
@@ -258,8 +262,11 @@ func _move_joint(joint: ArmJoint, angle: float, input: float, top_speed: float, 
 	var xf := _tool_node.global_transform
 	var free := _tool.freedom(_tool_node, _terrain, axis.cross(xf * _tool.edge_local - pivot) * dir)
 	var swept := axis.cross(xf * _touch - pivot) * dir
-	if _resting and swept.y < -0.2 * swept.length():
-		free = 0.0  # the back can't be pushed into firm ground
+	var down := smoothstep(0.1, 0.3, -swept.y / maxf(swept.length(), 1e-6)) if _resting else 0.0
+	if down > 0.0:
+		# The back packs loose soil down until that holds, and can't be pushed
+		# into firm ground at all.
+		free = lerpf(free, minf(free, _tool.rest_give), down)
 	elif free < SOIL_GIVES and input * dir > 0.0:
 		# However buried or full the bucket is, soil weaker than the ram gives
 		# way to its teeth. Stronger soil only lets it grind along.
@@ -670,7 +677,7 @@ func _begin_frame(tool: BucketSoil = null, node: Node3D = null) -> void:
 	if _tool:
 		_tool.resistance = 1.0
 		_tool.find_rest(node, _terrain)
-		_resting = _tool.rest_depth > 0.005
+		_resting = _tool.rest_give < 1.0
 		_touch = _tool.rest_local if _resting else _tool.edge_local
 		_touch_was = node.global_transform * _touch
 		_touch_local = global_transform.affine_inverse() * _touch_was
@@ -682,7 +689,7 @@ func _begin_frame(tool: BucketSoil = null, node: Node3D = null) -> void:
 				hold = _tool.rest_bearing(node, _terrain)
 			elif _touch_was.y < _terrain.get_height_at(_touch_was) + 0.05:
 				hold = _tool.bearing(node, _terrain, Vector3.DOWN)
-			_prop_holds = hold > _lift_force(_touch_local).x * 0.85
+			_prop_share = clampf(hold / maxf(_lift_force(_touch_local).x * 0.85, 1.0), 0.0, 1.0)
 
 
 ## Call after moving the joints and before driving: puts the machine back flat
@@ -857,7 +864,7 @@ func _stability_body(delta: float) -> void:
 		_set_edge(a, b, Vector2(e.y, -e.x) if ccw else Vector2(-e.y, e.x))
 	stability = clampf(-worst / maxf(inradius, 0.05), 0.0, 1.0)
 
-	var prop := _prop_angle()
+	var prop := _prop_angle(delta)
 	if tip_angle <= 0.0 and worst <= 0.0 and prop <= 0.0:
 		propped = false
 		tip_angle = 0.0
@@ -874,8 +881,10 @@ func _stability_body(delta: float) -> void:
 	var inertia := r_perp.length_squared() + 0.5
 	var acc := g_mag * lever / inertia
 	_tip_was = tip_angle
-	tip_rate += acc * delta
-	tip_rate *= 1.0 - minf(delta * 0.8, 0.5)
+	# Soil packing down under the bucket lets it down gently.
+	var held := _prop_share if propped else 0.0
+	tip_rate += acc * (1.0 - held) * delta
+	tip_rate *= 1.0 - minf(delta * (0.8 + 15.0 * held), 0.5)
 	tip_angle += tip_rate * delta
 	if prop > 0.0 and tip_angle <= prop:
 		# Resting on the bucket, or following it down.
@@ -895,10 +904,10 @@ func _stability_body(delta: float) -> void:
 
 ## How far the machine has to be tilted for its bucket to rest where the
 ## ground holds it, or 0 if it isn't pushing itself up.
-func _prop_angle() -> float:
+func _prop_angle(delta: float) -> float:
 	if _tool_node == null or not (propped or _press.y < -1e-5):
 		return 0.0
-	if propped and not _prop_holds:
+	if propped and _prop_share < 1.0:
 		return 0.0
 	var touch := _ground_xform.affine_inverse() * (_tool_node.global_transform * _touch)
 	if not propped:
@@ -915,7 +924,7 @@ func _prop_angle() -> float:
 	if _resting:
 		# Rolling the bucket on its back brings lower points round: work back
 		# up out of the ground.
-		rest += maxf(_tool.rest_depth - BucketSoil.REST_SINK, 0.0) * 0.3
+		rest += minf(maxf(_tool.rest_depth - BucketSoil.REST_SINK, 0.0) * 0.3, RISE_SPEED * delta)
 	# Height of the tilted bucket = level + across cos(t) + up sin(t).
 	var up := _ground_xform.basis.inverse() * Vector3.UP
 	var d := touch - _tip_e

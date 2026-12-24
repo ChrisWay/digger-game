@@ -83,6 +83,8 @@ signal soil_slid(pos: Vector3, drop: float, material: int)
 @export var settle_epsilon: float = 0.0005
 ## Deepest a track or tyre sinks into loose material, metres.
 @export var sink_depth: float = 0.25
+## Share of that depth of loose material that gives way under load.
+const SINK_SHARE := 0.75
 ## Fully compacted fill stands at this fraction of the native material's
 ## steepest face (GUESS).
 @export_range(0.5, 1.0) var compacted_strength: float = 0.85
@@ -377,7 +379,7 @@ func get_firm_height_at(world_pos: Vector3) -> float:
 
 
 func _firm(i: int) -> float:
-	return height[i] - minf(loose[i], sink_depth) * 0.75 * (1.0 - compaction[i])
+	return height[i] - minf(loose[i], sink_depth) * SINK_SHARE * (1.0 - compaction[i])
 
 
 ## A track or tyre at [param world_pos] pressing loose material down to
@@ -420,6 +422,35 @@ func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
 	var off := side * (radius + cell_size * 2.0)
 	deposit(world_pos + off, radius * 0.6, total * 0.5, mix)
 	deposit(world_pos - off, radius * 0.6, total * 0.5, mix)
+	return total
+
+
+## Takes the loose soil off the top of each of [param columns] (all inside
+## [param rect]) that stands above the height in [param down_to] (world), no more
+## than its [param most] metres, after packing it by its [param pack]. Columns
+## that don't reach [param over] are cleared whatever their [param most].
+## Undisturbed ground stays. Returns the loose volume taken, and adds what it was
+## to [param out_mix].
+func strike_off(rect: Rect2i, columns: Array[Vector2i], down_to: PackedFloat32Array, most: PackedFloat32Array,
+		pack: PackedFloat32Array, over: float, out_mix: Array[float]) -> float:
+	var total := 0.0
+	var any := false
+	var base := global_position.y
+	for k in columns.size():
+		var i := _idx(columns[k].x, columns[k].y)
+		if loose[i] <= 1e-4:
+			continue
+		var target := down_to[k] - base
+		if pack[k] > 0.0 and compaction[i] < 1.0 and height[i] > target - 0.005:
+			_compact(i, compaction[i] + pack[k] * minf(1.0, compact_reach / loose[i]))
+			any = true
+		var t := minf(height[i] - target, loose[i])
+		if height[i] > over - base:
+			t = minf(t, most[k])
+		if t > 1e-4:
+			total += _remove(i, t, out_mix).x
+	if any or total > 0.0:
+		_touch(rect)
 	return total
 
 
