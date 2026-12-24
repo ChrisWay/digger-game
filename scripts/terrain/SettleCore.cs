@@ -4,8 +4,13 @@
 // algorithm and its reasoning; the arithmetic matches it (doubles for the
 // maths, floats for storage), so both give the same piles.
 
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+
 namespace DiggerGame
 {
+    using Mix = Vector256<double>;  // an amount of each material
+
     /// <summary>Integer rectangle in terrain grid coordinates (x, z).</summary>
     public struct GridRect
     {
@@ -36,6 +41,8 @@ namespace DiggerGame
         public double[] TanLoose = new double[4];
         public double[] TanSolid = new double[4];
         public double TanSolidMin;
+        /// <summary>The gentlest slope anything can stand at (DigTerrain._tan_floor).</summary>
+        public double TanMin;
         public double CompactedStrength;
         public double FloorHeight;
         public double Epsilon;
@@ -44,6 +51,8 @@ namespace DiggerGame
         public int Cells;
         /// <summary>Extra room each material takes up once dug (Soil.SWELL).</summary>
         public double[] Swell = new double[4];
+        /// <summary>The same tables, to work on all four materials at once.</summary>
+        public Mix SwellMix, TanLooseMix, TanSolidMix;
         /// <summary>See DigTerrain.slide_accel and the exports after it.</summary>
         public double SlideAccel, SlideStart, SlideMax, SlideLayer;
         public int SlideRestFrames;
@@ -66,6 +75,12 @@ namespace DiggerGame
             TanSolidMin = double.MaxValue;
             for (int m = 0; m < 4; m++)
                 TanSolidMin = System.Math.Min(TanSolidMin, TanSolid[m]);
+            TanMin = System.Math.Min(TanSolidMin, TanSolidMin * CompactedStrength);
+            for (int m = 0; m < 4; m++)
+                TanMin = System.Math.Min(TanMin, TanLoose[m]);
+            SwellMix = Vector256.Create(Swell);
+            TanLooseMix = Vector256.Create(TanLoose);
+            TanSolidMix = Vector256.Create(TanSolid);
         }
     }
 
@@ -174,9 +189,13 @@ namespace DiggerGame
             var tanCell = win.TanCell;
             var grass = win.Grass;
             var layerCount = win.LayerCount;
-            var sliding = new double[4];
-            var work = new Work();
+            var swellMix = p.SwellMix;
+            // Columns whose slope limit is out of date. Most change several times
+            // before anything asks for it, and working it out is a big part of the job.
+            var stale = new bool[w * win.Rect.H];
             double dAxis = p.CellSize, dDiag = p.CellSize * System.Math.Sqrt(2.0);
+            // Below this slope nothing can move: no angle of repose is gentler.
+            double quietAxis = p.TanMin * dAxis, quietDiag = p.TanMin * dDiag;
             var terrain = new GridRect(0, 0, cells + 1, cells + 1);
             // Where the active region may be without its pairs leaving the
             // window (a window edge on the terrain's edge limits nothing).
@@ -200,15 +219,28 @@ namespace DiggerGame
                     for (int x = active.X; x < active.EndX; x++)
                     {
                         int a = (z - z0) * w + (x - x0);
+                        // By far the most columns are at rest, with nothing around
+                        // them steep enough to move: one look is enough.
+                        if (x > 0 && x < cells && z < cells)
+                        {
+                            double h = height[a];
+                            if (System.Math.Abs(h - height[a + 1]) <= quietAxis
+                                && System.Math.Abs(h - height[a + w]) <= quietAxis
+                                && System.Math.Abs(h - height[a + w + 1]) <= quietDiag
+                                && System.Math.Abs(h - height[a + w - 1]) <= quietDiag)
+                                continue;
+                        }
                         for (int k = 0; k < 4; k++)
                         {
                             int bx = x + Ox[k], bz = z + Oz[k];
                             if (bx < 0 || bx > cells || bz > cells)
                                 continue;
                             int b = (bz - z0) * w + (bx - x0);
+                            double diff = (double)height[a] - height[b];
+                            if (System.Math.Abs(diff) <= (k >= 2 ? quietDiag : quietAxis))
+                                continue;
                             double dist = k >= 2 ? dDiag : dAxis;
                             int hi = a, lo = b;
-                            double diff = (double)height[a] - height[b];
                             if (diff < 0.0)
                             {
                                 hi = b;
@@ -253,16 +285,21 @@ namespace DiggerGame
                                             double room = SpareRoom(p, hi, looseMat);
                                             compaction[hi] = (float)(compaction[hi] * (room / (room + c * gain)));
                                         }
-                                        PutBelow(win, work, hi, mat, c);
+                                        PutBelow(win, hi, mat, c);
                                         loose[hi] = (float)(loose[hi] + c * (1.0 + gain));
                                         height[hi] = (float)(height[hi] + c * gain);
                                         grass[hi] = 0;
-                                        UpdateTan(p, win, work, hi);
+                                        stale[hi] = true;
                                         diff = (double)height[hi] - height[lo];
                                     }
                                 }
                             }
                             // Loose material slides down to its angle of repose.
+                            if (stale[hi])
+                            {
+                                UpdateTan(p, win, hi);
+                                stale[hi] = false;
+                            }
                             double limL = tanCell[hi] * dist;
                             if (diff > limL && loose[hi] > 0.0f)
                             {
@@ -272,29 +309,22 @@ namespace DiggerGame
                                     moved = System.Math.Max(moved, m);
                                     m = System.Math.Min(m, limit);
                                     bool layered = layerCount[hi] > 0;
-                                    System.Array.Clear(sliding, 0, 4);
-                                    TakeTop(p, win, hi, m, sliding);
+                                    var sliding = TakeTop(p, win, hi, m);
                                     // Whatever packing it had is lost on the way down.
-                                    double gain = 0.0, room = 0.0, spare = 0.0;
-                                    for (int q = 0; q < 4; q++)
-                                    {
-                                        double mv = sliding[q];
-                                        double sw = swell[q];
-                                        room += looseMat[lo * 4 + q] * sw;
-                                        spare += mv * sw;
-                                        gain += mv * (1.0 + sw);
-                                    }
-                                    PutOnTop(win, work, lo, sliding);
+                                    double spare = Vector256.Sum(sliding * swellMix);
+                                    double gain = Vector256.Sum(sliding) + spare;
+                                    double room = SpareRoom(p, lo, looseMat);
+                                    PutOnTop(win, lo, sliding);
                                     if (compaction[lo] > 0.0f)
                                         compaction[lo] = (float)(compaction[lo] * (room / (room + spare)));
                                     height[hi] = (float)(height[hi] - m);
                                     loose[hi] = (float)(loose[hi] - m);
                                     if (layered)  // something else may be on top now
-                                        UpdateTan(p, win, work, hi);
+                                        stale[hi] = true;
                                     height[lo] = (float)(height[lo] + gain);
                                     loose[lo] = (float)(loose[lo] + gain);
                                     grass[lo] = 0;
-                                    UpdateTan(p, win, work, lo);
+                                    stale[lo] = true;
                                     // What it lands on is carried along.
                                     if (dt > 0.0 && (clock - slideStamp[gLo] > p.SlideRestFrames
                                         || slideSpeed[gLo] < speed))
@@ -339,10 +369,17 @@ namespace DiggerGame
                 var changed = new GridRect(minx, minz, maxx - minx + 1, maxz - minz + 1);
                 active = changed.Grow(1).Intersect(terrain);
             }
+            for (int z = dirty.Z; z < dirty.EndZ; z++)
+            {
+                int i = (z - z0) * w + (dirty.X - x0);
+                for (int x = 0; x < dirty.W; x++, i++)
+                    if (stale[i])
+                        UpdateTan(p, win, i);
+            }
             return passes;
         }
 
-        private static int MaterialAt(SettleParams p, float origH, byte sand, double y)
+        public static int MaterialAt(SettleParams p, float origH, byte sand, double y)
         {
             double depth = origH - y;
             if (depth < p.TopsoilDepth) return Topsoil;
@@ -351,113 +388,96 @@ namespace DiggerGame
             return Clay;
         }
 
+        /// <summary>The four numbers from i on.</summary>
+        private static Mix Load(float[] from, int i)
+        {
+            var v = Vector128.LoadUnsafe(ref from[i]);
+            if (Avx.IsSupported)
+                return Avx.ConvertToVector256Double(v);
+            var (low, high) = Vector128.Widen(v);
+            return Vector256.Create(low, high);
+        }
+
+        private static void Store(float[] to, int i, Mix mix)
+        {
+            var v = Avx.IsSupported ? Avx.ConvertToVector128Single(mix)
+                : Vector128.Narrow(mix.GetLower(), mix.GetUpper());
+            v.StoreUnsafe(ref to[i]);
+        }
+
         /// <summary>Extra thickness a column's loose material has when fully loose.</summary>
         private static double SpareRoom(SettleParams p, int i, float[] looseMat)
         {
-            double w = 0.0;
-            for (int m = 0; m < 4; m++)
-                w += looseMat[i * 4 + m] * p.Swell[m];
-            return w;
+            return Vector256.Sum(Load(looseMat, i * 4) * p.SwellMix);
         }
 
         // Layers of loose material: the same functions as in dig_terrain.gd, where
         // they are explained. Amounts are thicknesses in the ground, by material.
 
-        /// <summary>Scratch space, so nothing is allocated per column.</summary>
-        private class Work
+        /// <summary>What layer k of column i is made of (0 = the lowest).</summary>
+        private static Mix LayerMix(SettleWindow win, int i, int k)
         {
-            public readonly double[] A = new double[4], B = new double[4];
-        }
-
-        private static double Sum(double[] a) => a[0] + a[1] + a[2] + a[3];
-
-        /// <summary>Fills into with what layer k of column i is made of (0 = the lowest).</summary>
-        private static void LayerMix(SettleWindow win, int i, int k, double[] into)
-        {
-            var layerMat = win.LayerMat;
             if (k > 0)
-            {
-                int b = (i * Layers + k - 1) * 4;
-                for (int m = 0; m < 4; m++)
-                    into[m] = layerMat[b + m];
-                return;
-            }
-            for (int m = 0; m < 4; m++)
-                into[m] = win.LooseMat[i * 4 + m];
+                return Load(win.LayerMat, (i * Layers + k - 1) * 4);
+            var mix = Load(win.LooseMat, i * 4);
             for (int j = 0; j < win.LayerCount[i]; j++)
-            {
-                int b = (i * Layers + j) * 4;
-                for (int m = 0; m < 4; m++)
-                    into[m] -= layerMat[b + m];
-            }
-            for (int m = 0; m < 4; m++)
-                into[m] = System.Math.Max(into[m], 0.0);
+                mix -= Load(win.LayerMat, (i * Layers + j) * 4);
+            return Vector256.Max(mix, Mix.Zero);  // rounding
         }
 
-        /// <summary>Takes the top t metres of loose material out of column i, adding what it was to taken.</summary>
-        private static void TakeTop(SettleParams p, SettleWindow win, int i, double t, double[] taken)
+        /// <summary>Takes the top t metres of loose material out of column i and returns what it was.</summary>
+        private static Mix TakeTop(SettleParams p, SettleWindow win, int i, double t)
         {
             var looseMat = win.LooseMat;
             var layerMat = win.LayerMat;
             int i4 = i * 4;
+            var there = Load(looseMat, i4);
             if (t >= win.Loose[i])
             {
-                for (int m = 0; m < 4; m++)
-                {
-                    taken[m] += looseMat[i4 + m];
-                    looseMat[i4 + m] = 0.0f;
-                }
+                Store(looseMat, i4, Mix.Zero);
                 win.LayerCount[i] = 0;
-                return;
+                return there;
             }
             if (win.LayerCount[i] == 0)
             {
-                double f = t / win.Loose[i];
-                for (int m = 0; m < 4; m++)
-                {
-                    double take = looseMat[i4 + m] * f;
-                    looseMat[i4 + m] = (float)(looseMat[i4 + m] - take);
-                    taken[m] += take;
-                }
-                return;
+                var part = there * (t / win.Loose[i]);
+                Store(looseMat, i4, there - part);
+                return part;
             }
-            double puffed = 1.0 - win.Compaction[i];
+            var puffed = Vector256.Create(1.0) + p.SwellMix * (1.0 - win.Compaction[i]);
+            var taken = Mix.Zero;
             double left = t;
             while (win.LayerCount[i] > 0)
             {
                 int b = (i * Layers + win.LayerCount[i] - 1) * 4;
-                double thick = 0.0;
-                for (int m = 0; m < 4; m++)
-                    thick += layerMat[b + m] * (1.0 + p.Swell[m] * puffed);
+                var layer = Load(layerMat, b);
+                double thick = Vector256.Sum(layer * puffed);
                 double f = thick <= left ? 1.0 : left / thick;
-                for (int m = 0; m < 4; m++)
-                {
-                    double take = System.Math.Min(layerMat[b + m] * f, looseMat[i4 + m]);
-                    layerMat[b + m] = (float)(layerMat[b + m] - take);
-                    looseMat[i4 + m] = (float)(looseMat[i4 + m] - take);
-                    taken[m] += take;
-                }
+                var take = Vector256.Min(layer * f, there);
+                there -= take;
+                taken += take;
+                Store(layerMat, b, layer - take);
                 if (f < 1.0)
-                    return;
+                {
+                    Store(looseMat, i4, there);
+                    return taken;
+                }
                 left -= thick;
                 win.LayerCount[i]--;
             }
-            double rest = 0.0;
-            for (int m = 0; m < 4; m++)
-                rest += looseMat[i4 + m] * (1.0 + p.Swell[m] * puffed);
-            if (left <= 0.0 || rest <= 0.0)
-                return;
-            double g = System.Math.Min(1.0, left / rest);
-            for (int m = 0; m < 4; m++)
+            double rest = Vector256.Sum(there * puffed);
+            if (left > 0.0 && rest > 0.0)
             {
-                double take = looseMat[i4 + m] * g;
-                looseMat[i4 + m] = (float)(looseMat[i4 + m] - take);
-                taken[m] += take;
+                var take = there * System.Math.Min(1.0, left / rest);
+                there -= take;
+                taken += take;
             }
+            Store(looseMat, i4, there);
+            return taken;
         }
 
         /// <summary>Lays add on top of column i, in the layer there or as one of its own.</summary>
-        private static void PutOnTop(SettleWindow win, Work work, int i, double[] add)
+        private static void PutOnTop(SettleWindow win, int i, Mix add)
         {
             var looseMat = win.LooseMat;
             var layerMat = win.LayerMat;
@@ -465,48 +485,36 @@ namespace DiggerGame
             if (win.Loose[i] <= 1e-6)
             {
                 win.LayerCount[i] = 0;
-                for (int m = 0; m < 4; m++)
-                    looseMat[i4 + m] = (float)(looseMat[i4 + m] + add[m]);
+                Store(looseMat, i4, Load(looseMat, i4) + add);
                 return;
             }
             int n = win.LayerCount[i];
-            var top = work.A;
-            LayerMix(win, i, n, top);
-            bool thin = Sum(top) < LayerThin;
+            var top = LayerMix(win, i, n);
+            bool thin = Vector256.Sum(top) < LayerThin;
             bool joins = thin || Differ(top, add) < LayerSame;
             if (!joins && n == Layers)
             {
-                MixClosest(win, work, i);
+                MixClosest(win, i);
                 n--;
             }
-            for (int m = 0; m < 4; m++)
-                looseMat[i4 + m] = (float)(looseMat[i4 + m] + add[m]);
+            Store(looseMat, i4, Load(looseMat, i4) + add);
             if (!joins)
             {
-                int b = (i * Layers + n) * 4;
-                for (int m = 0; m < 4; m++)
-                    layerMat[b + m] = (float)add[m];
+                Store(layerMat, (i * Layers + n) * 4, add);
                 win.LayerCount[i] = (byte)(n + 1);
             }
             else if (n > 0)
             {
-                int b = (i * Layers + n - 1) * 4;
-                for (int m = 0; m < 4; m++)
-                {
-                    layerMat[b + m] = (float)(layerMat[b + m] + add[m]);
-                    top[m] += add[m];
-                }
-                if (thin)
-                {
-                    LayerMix(win, i, n - 1, work.B);
-                    if (Differ(top, work.B) < LayerSame)
-                        MixLayers(win, i, n);
-                }
+                top += add;
+                Store(layerMat, (i * Layers + n - 1) * 4, top);
+                // It may have become the same as the layer below.
+                if (thin && Differ(top, LayerMix(win, i, n - 1)) < LayerSame)
+                    MixLayers(win, i, n);
             }
         }
 
         /// <summary>Puts native ground that has broken up under the loose material in column i.</summary>
-        private static void PutBelow(SettleWindow win, Work work, int i, int material, double amount)
+        private static void PutBelow(SettleWindow win, int i, int material, double amount)
         {
             if (win.Loose[i] <= 1e-6)
             {
@@ -514,21 +522,19 @@ namespace DiggerGame
             }
             else
             {
-                var low = work.A;
-                LayerMix(win, i, 0, low);
-                double total = Sum(low);
+                var low = LayerMix(win, i, 0);
+                double total = Vector256.Sum(low);
                 if (total >= LayerThin && 1.0 - low[material] / total >= LayerSame)
                 {
                     if (win.LayerCount[i] == Layers)
                     {
-                        MixClosest(win, work, i);
-                        LayerMix(win, i, 0, low);
+                        MixClosest(win, i);
+                        low = LayerMix(win, i, 0);
                     }
                     int b = i * Layers * 4;
                     for (int q = win.LayerCount[i] * 4 - 1; q >= 0; q--)
                         win.LayerMat[b + q + 4] = win.LayerMat[b + q];
-                    for (int m = 0; m < 4; m++)
-                        win.LayerMat[b + m] = (float)low[m];
+                    Store(win.LayerMat, b, low);
                     win.LayerCount[i]++;
                 }
             }
@@ -536,13 +542,12 @@ namespace DiggerGame
         }
 
         /// <summary>How different two mixes are: 0 the same, 1 nothing in common.</summary>
-        private static double Differ(double[] a, double[] b)
+        private static double Differ(Mix a, Mix b)
         {
-            double ta = Sum(a), tb = Sum(b);
+            double ta = Vector256.Sum(a), tb = Vector256.Sum(b);
             if (ta <= 0.0 || tb <= 0.0)
                 return 0.0;
-            return 0.5 * (System.Math.Abs(a[0] / ta - b[0] / tb) + System.Math.Abs(a[1] / ta - b[1] / tb)
-                + System.Math.Abs(a[2] / ta - b[2] / tb) + System.Math.Abs(a[3] / ta - b[3] / tb));
+            return 0.5 * Vector256.Sum(Vector256.Abs(a * (1.0 / ta) - b * (1.0 / tb)));
         }
 
         /// <summary>Mixes layer k (1 or more) of column i into the one below it.</summary>
@@ -551,81 +556,64 @@ namespace DiggerGame
             var layerMat = win.LayerMat;
             int b = i * Layers * 4;
             if (k > 1)
-                for (int m = 0; m < 4; m++)
-                    layerMat[b + (k - 2) * 4 + m] += layerMat[b + (k - 1) * 4 + m];
+                Store(layerMat, b + (k - 2) * 4, Load(layerMat, b + (k - 2) * 4) + Load(layerMat, b + (k - 1) * 4));
             for (int q = (k - 1) * 4; q < (win.LayerCount[i] - 1) * 4; q++)
                 layerMat[b + q] = layerMat[b + q + 4];
             win.LayerCount[i]--;
         }
 
         /// <summary>Mixes the two neighbouring layers of column i where that changes least.</summary>
-        private static void MixClosest(SettleWindow win, Work work, int i)
+        private static void MixClosest(SettleWindow win, int i)
         {
             int best = 1;
             double least = double.PositiveInfinity;
-            var under = work.A;
-            var over = work.B;
-            LayerMix(win, i, 0, under);
+            var under = LayerMix(win, i, 0);
             for (int k = 1; k <= win.LayerCount[i]; k++)
             {
-                LayerMix(win, i, k, over);
-                double cost = Differ(under, over) * System.Math.Min(Sum(under), Sum(over));
+                var over = LayerMix(win, i, k);
+                double cost = Differ(under, over) * System.Math.Min(Vector256.Sum(under), Vector256.Sum(over));
                 if (cost < least)
                 {
                     least = cost;
                     best = k;
                 }
-                (under, over) = (over, under);
+                under = over;
             }
             MixLayers(win, i, best);
         }
 
-        private static void UpdateTan(SettleParams p, SettleWindow win, Work work, int i)
+        private static void UpdateTan(SettleParams p, SettleWindow win, int i)
         {
             var tanCell = win.TanCell;
+            tanCell[i] = (float)p.TanLoose[Topsoil];
             if (win.Loose[i] <= 1e-6)
-            {
-                tanCell[i] = (float)p.TanLoose[Topsoil];
                 return;
-            }
-            double t = 0.0, acc = 0.0, accS = 0.0;
+            double t = 0.0;
+            var near = Mix.Zero;
             if (win.LayerCount[i] == 0)
             {
-                for (int m = 0; m < 4; m++)
-                {
-                    double v = win.LooseMat[i * 4 + m];
-                    t += v;
-                    acc += p.TanLoose[m] * v;
-                    accS += p.TanSolid[m] * v;
-                }
+                near = Load(win.LooseMat, i * 4);
+                t = Vector256.Sum(near);
             }
             else
             {
                 // What is near the surface, where it slides.
-                var mix = work.A;
                 for (int k = win.LayerCount[i]; k >= 0; k--)
                 {
-                    LayerMix(win, i, k, mix);
-                    double thick = Sum(mix);
+                    var mix = LayerMix(win, i, k);
+                    double thick = Vector256.Sum(mix);
                     if (thick <= 0.0)
                         continue;
                     double f = System.Math.Min(1.0, (SlopeDepth - t) / thick);
-                    for (int m = 0; m < 4; m++)
-                    {
-                        double v = mix[m] * f;
-                        acc += p.TanLoose[m] * v;
-                        accS += p.TanSolid[m] * v;
-                    }
+                    near += mix * f;
                     t += thick * f;
                     if (f < 1.0)
                         break;
                 }
             }
             if (t <= 0.0)
-            {
-                tanCell[i] = (float)p.TanLoose[Topsoil];
                 return;
-            }
+            double acc = Vector256.Sum(near * p.TanLooseMix), accS = Vector256.Sum(near * p.TanSolidMix);
             double c = win.Compaction[i];
             tanCell[i] = (float)((acc + (accS * p.CompactedStrength - acc) * c) / t);
         }

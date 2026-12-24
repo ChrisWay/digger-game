@@ -113,7 +113,7 @@ Physics %.1f ms per step, %d steps this frame
 Machines %.2f ms   soil clumps %.2f ms (%d in flight)   per frame
 Settling (%s, %.2f cm cells): %.2f ms, %d passes, now %d x %d, %d regions, %d cells
 Rain/drying re-check %.2f ms   C# cells copied back %d
-Terrain meshes: %.2f ms, %d chunks rebuilt, %d waiting (oldest %d frames)
+Terrain meshes: %.2f ms per frame, %d chunks rebuilt, %d waiting (oldest %d frames)
 Water: %.2f ms, drawing %.2f ms, %d tiles moving of %d, at %d%% speed
 Track marks: %.2f ms, %d tiles""" % [
 		1000.0 / maxf(Engine.get_frames_per_second(), 1.0), Engine.get_frames_per_second(),

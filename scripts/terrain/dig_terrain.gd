@@ -95,12 +95,12 @@ signal soil_slid(pos: Vector3, drop: float, material: int)
 ## half the size: four times the columns for finer piles and trench walls.
 ## Ignored on the standard build.
 @export var fine_cells: bool = false
-## Time per frame the GDScript settling may use (ms). The C# solver is fast
-## enough to always run every pass.
+## Time per physics frame settling may use (ms). When the moving soil needs
+## more, it is worked out in fewer, coarser passes.
 @export var settle_budget_ms: float = 4.0
-## Time per frame for rebuilding chunk meshes and collision (ms). Dirty
+## Time per drawn frame for rebuilding chunk meshes and collision (ms). Dirty
 ## chunks nearest the camera go first; the rest wait for the next frame.
-@export var mesh_budget_ms: float = 4.0
+@export var mesh_budget_ms: float = 3.0
 ## Camera distances (m) beyond which chunks drop to 1/2, 1/4 and 1/8 detail.
 @export var lod_distances := PackedFloat32Array([24.0, 48.0, 96.0])
 @export var terrain_material: Material
@@ -173,9 +173,14 @@ var _relief: FastNoiseLite
 var _slide_speed := PackedFloat32Array()
 var _slide_stamp := PackedInt32Array()
 var _slide_clock := 0
-var _cell_us := 0.4  ## smoothed time one GDScript pass takes per cell
+var _cell_us := 0.4  ## smoothed time one settling pass takes per cell
+var _settle_rest := 0     ## frames to go without settling
+var _settle_owed := 0.0   ## time since the last settling (s)
+var _settle_turns := 1    ## regions that got a turn then
 ## C# settling solver (SettleSolver.cs) when running on a .NET build, else null.
 var _solver: Object = null
+## The same, for building the chunks' meshes.
+var _mesher: Object = null
 ## Smoothed timings for the F3 overlay.
 var stats_settle_ms := 0.0
 var stats_mesh_ms := 0.0
@@ -184,9 +189,7 @@ var stats_chunks := 0
 var stats_wait := 0  ## frames the oldest waiting chunk has been queued
 var stats_cells_copied := 0  ## cells copied back from the C# solver last call
 var stats_moisture_ms := 0.0
-var _native_skip := 0
 var _chunk_us := 0.0  ## smoothed time to rebuild one chunk
-var _native_owed := 0
 var _pending := {}  ## chunk index -> frame it was first marked dirty
 var _frame := 0
 
@@ -218,6 +221,10 @@ func _ready() -> void:
 	assert(chunk_cells % 8 == 0, "chunk_cells must be a multiple of 8 (detail levels)")
 	_solver = _make_solver()
 	print("Ground settling: %s" % ("C#" if _solver else "GDScript"))
+	if _solver:
+		_solver.ConfigureLook(PackedColorArray(Soil.COLOR_LOOSE), PackedColorArray(Soil.COLOR_SOLID),
+				PackedFloat32Array(Soil.LUMPS), COVER_DEPTH)
+		_mesher = _solver
 	if _solver and fine_cells:
 		cells *= 2
 		cell_size *= 0.5
@@ -1137,19 +1144,10 @@ func _physics_process(delta: float) -> void:
 		_next_region()
 	if _active.has_area():
 		var spots := _pick_spots()
-		passes = _settle_frame_native(delta, t0) if _solver else _settle_frame(delta, t0)
+		passes = _settle_frame(delta, t0)
 		_report_slides(spots)
-	var t1 := Time.get_ticks_usec()
-	var chunks := _flush_dirty(mesh_budget_ms)
-	var t2 := Time.get_ticks_usec()
-	stats_settle_ms = lerpf(stats_settle_ms, (t1 - t0) / 1000.0, 0.1)
-	stats_mesh_ms = lerpf(stats_mesh_ms, (t2 - t1) / 1000.0, 0.1)
+	stats_settle_ms = lerpf(stats_settle_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.1)
 	stats_passes = passes
-	stats_chunks = chunks
-	var oldest := _frame
-	for c in _pending:
-		oldest = mini(oldest, _pending[c])
-	stats_wait = _frame - oldest
 
 
 ## A few random columns in the region about to settle, and their heights, for
@@ -1174,55 +1172,59 @@ func _report_slides(spots: Dictionary) -> void:
 			soil_slid.emit(pos, drop, surface_material_at(pos))
 
 
-## This frame's settling in C#. Each call has a fixed cost (copying the window
-## to C# and back), so when the frame takes longer than the budget, skip frames
-## and make up the passes afterwards: same sliding speed, steady frame rate.
-func _settle_frame_native(delta: float, t0: int) -> int:
-	if _native_skip > 0:
-		_native_skip -= 1
-		_native_owed += 1
-		return 0
-	var want := settle_iterations_per_frame * (1 + mini(_native_owed, 3))
-	_native_owed = 0
-	var passes := 0
-	# Every region gets a turn, or as many as fit in the budget.
-	for k in _regions.size() + 1:
-		passes += _settle_native(want, delta / settle_iterations_per_frame)
-		_next_region()
-		if Time.get_ticks_usec() - t0 > settle_budget_ms * 1000.0:
-			break
-	var cost := (Time.get_ticks_usec() - t0) / 1000.0
-	_native_skip = mini(int(cost / maxf(settle_budget_ms, 0.1)), 3)
-	return passes
-
-
-## This frame's settling in GDScript. As many passes as fit in the budget, up to
+## This frame's settling. As many passes as fit in the budget, up to
 ## [member settle_iterations_per_frame], each covering a longer stretch of time
-## when there are fewer, so big slides don't drag the frame rate down or turn
-## into slow motion.
+## when there are fewer. If even one pass takes longer than the budget, the next
+## frames go without and the pass after them covers their time too. So big slides
+## don't drag the frame rate down, and they don't turn into slow motion either.
 func _settle_frame(delta: float, t0: int) -> int:
+	_settle_owed += delta
+	if _settle_rest > 0:
+		_settle_rest -= 1
+		return 0
 	var budget := settle_budget_ms * 1000.0
-	var fit := budget / maxf(settling_cells() * _cell_us, 1.0)
-	var want := clampi(int(fit), 1, settle_iterations_per_frame)
-	# When not even one pass of every region fits, they take turns.
-	var dt := delta * clampf(1.0 / fit, 1.0, 4.0) / want
+	# Handing a region to C# and back costs as much as two passes over it, so it
+	# isn't worth doing for a single one.
+	var fixed := 2.0 if _solver else 0.0
+	var fit := budget / maxf(settling_cells() * _cell_us, 1.0) - fixed
+	var want := clampi(int(fit), mini(2 if _solver else 1, settle_iterations_per_frame), settle_iterations_per_frame)
+	var turns := _regions.size() + 1
+	# When there wasn't time for every region, they take turns.
+	var span := minf(_settle_owed * maxf(float(turns) / _settle_turns, 1.0), delta * 4.0)
+	_settle_owed = 0.0
+	_settle_turns = 0
 	var passes := 0
-	for k in _regions.size() + 1:
-		for q in want:
-			if not _active.has_area():
-				break
-			var area := _active.get_area()
-			var tp := Time.get_ticks_usec()
-			_settle_step(dt, dt * want)
-			passes += 1
-			_cell_us = lerpf(_cell_us, float(Time.get_ticks_usec() - tp) / area, 0.05)
+	for k in turns:
+		var area := _active.get_area()
+		var tp := Time.get_ticks_usec()
+		var did := 0
+		if _solver:
+			did = _settle_native(want, span / want)
+		else:
+			while did < want and _active.has_area():
+				_settle_step(span / want, span)
+				did += 1
+		if did > 0:
+			_cell_us = lerpf(_cell_us, (Time.get_ticks_usec() - tp) / (area * (did + fixed)), 0.1)
+		passes += did
+		_settle_turns += 1
 		_next_region()
 		if Time.get_ticks_usec() - t0 > budget:
 			break
+	_settle_rest = mini(int((Time.get_ticks_usec() - t0) / maxf(budget, 1.0)), 3)
 	return passes
 
 
 func _process(delta: float) -> void:
+	# Once per drawn frame, not per physics step: when the game is catching up it
+	# runs several steps a frame, and only the last would ever be seen.
+	var t0 := Time.get_ticks_usec()
+	stats_chunks = _flush_dirty(mesh_budget_ms)
+	stats_mesh_ms = lerpf(stats_mesh_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.1)
+	var oldest := _frame
+	for c in _pending:
+		oldest = mini(oldest, _pending[c])
+	stats_wait = _frame - oldest
 	_lod_timer -= delta
 	if _lod_timer <= 0.0:
 		_lod_timer = 0.2
@@ -1375,7 +1377,9 @@ func _settle_step(dt: float = 0.0, accel_dt: float = 0.0) -> void:
 ## back the part that changed. Returns the passes done. [param dt] is the time
 ## each pass covers (see [method _settle_step]).
 func _settle_native(max_passes: int, dt: float = 0.0) -> int:
-	var win := _clip(_active.grow(24))
+	# The moving region can grow by two cells a pass. A window any bigger than
+	# that is only more to copy.
+	var win := _clip(_active.grow(mini(max_passes * 2 + 1, 24)))
 	var n := verts_per_side
 	var w := win.size.x
 	var h_w := PackedFloat32Array()
@@ -1406,42 +1410,35 @@ func _settle_native(max_passes: int, dt: float = 0.0) -> int:
 			y_w.append_array(layer_mat.slice(a, a + w * LAYERS * 4))
 	var r: Array = _solver.Run(win, _active, max_passes, dt, _slide_clock, h_w, l_w, m_w, c_w, t_w, g_w, o_w, s_w,
 			n_w, y_w)
-	var dirty: Rect2i = r[7]
+	_active = r[0]
+	var dirty: Rect2i = r[1]
+	stats_cells_copied = r[3]
 	if dirty.has_area():
-		h_w = r[0]
-		l_w = r[1]
-		m_w = r[2]
-		c_w = r[3]
-		t_w = r[4]
-		g_w = r[5]
-		n_w = r[10]
-		y_w = r[11]
-		# Only the cells that actually changed: copying a whole big dirty
-		# rectangle back cell by cell costs more than the settling.
-		var changed: PackedInt32Array = r[9]
-		var wx := win.position.x
-		var wz := win.position.y
-		for wi in changed:
-			var i := (wz + wi / w) * n + wx + wi % w
-			height[i] = h_w[wi]
-			loose[i] = l_w[wi]
-			compaction[i] = c_w[wi]
-			_tan_cell[i] = t_w[wi]
-			grass[i] = g_w[wi]
-			var i4 := i * 4
-			var w4 := wi * 4
-			loose_mat[i4] = m_w[w4]
-			loose_mat[i4 + 1] = m_w[w4 + 1]
-			loose_mat[i4 + 2] = m_w[w4 + 2]
-			loose_mat[i4 + 3] = m_w[w4 + 3]
-			var count := n_w[wi]
-			layers[i] = count
-			for q in count * 4:
-				layer_mat[i4 * LAYERS + q] = y_w[w4 * LAYERS + q]
-		stats_cells_copied = changed.size()
+		_put_floats(height, r[4], r[5])
+		_put_floats(loose, r[6], r[7])
+		_put_floats(loose_mat, r[8], r[9])
+		_put_floats(compaction, r[10], r[11])
+		_put_floats(_tan_cell, r[12], r[13])
+		_put_bytes(grass, r[14], r[15])
+		_put_bytes(layers, r[16], r[17])
+		_put_floats(layer_mat, r[18], r[19])
 		_mark_dirty(dirty)
-	_active = r[6]
-	return r[8]
+	return r[2]
+
+
+## Writes [param what] into [param into] at the places in [param where].
+func _put_floats(into: PackedFloat32Array, where: PackedInt32Array, what: PackedFloat32Array) -> void:
+	var k := 0
+	for i in where:
+		into[i] = what[k]
+		k += 1
+
+
+func _put_bytes(into: PackedByteArray, where: PackedInt32Array, what: PackedByteArray) -> void:
+	var k := 0
+	for i in where:
+		into[i] = what[k]
+		k += 1
 
 
 ## Re-evaluates slopes everywhere the ground has been worked, after the
@@ -1826,6 +1823,37 @@ func _chunk_heights(cx: int, cz: int) -> PackedFloat32Array:
 func _build_chunk(cx: int, cz: int) -> void:
 	var c := cz * (cells / chunk_cells) + cx
 	var step: int = LOD_STEPS[_chunk_lod[c]]
+	var near := _chunk_lod[c] == 0 and _soil_tex != null
+	var made := _chunk_surface_native(cx, cz, step, near) if _mesher else _chunk_surface(cx, cz, step, near)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = made[0]
+	arrays[Mesh.ARRAY_NORMAL] = made[1]
+	arrays[Mesh.ARRAY_COLOR] = made[2]
+	arrays[Mesh.ARRAY_TEX_UV] = made[3]
+	arrays[Mesh.ARRAY_INDEX] = _lod_indices[_chunk_lod[c]]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, terrain_material)
+	var spoil: bool = made[4]
+	_chunks[c].set_instance_shader_parameter("layer", c if near else -1)
+	if _clods.has(c):
+		_clods[c].visible = near and spoil
+	if near:
+		_update_soil_textures(cx, cz, made[5], made[6], spoil)
+	_chunks[c].mesh = mesh
+	# Only full-detail chunks near the camera cast shadows: gentle distant
+	# ground barely shows them, and each caster costs a draw per cascade.
+	_chunks[c].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _chunk_lod[c] == 0 \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## The vertices of a chunk with one every [param step] cells. Returns
+## [positions, normals, colours, uvs, whether there is spoil in it], and with
+## [param textured] also the colours and uvs of the grid (without the skirt) as
+## the bytes of an RGBA8 and an RG8 picture. On a .NET build ChunkCore.cs does
+## this instead: keep the two in step.
+func _chunk_surface(cx: int, cz: int, step: int, textured: bool) -> Array:
 	var cv := chunk_cells / step + 1
 	var count := cv * cv + 4 * cv
 	var verts := PackedVector3Array()
@@ -1915,44 +1943,61 @@ func _build_chunk(cx: int, cz: int) -> void:
 			colors[k] = colors[src]
 			texture[k] = texture[src]
 			k += 1
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_TEX_UV] = texture
-	arrays[Mesh.ARRAY_INDEX] = _lod_indices[_chunk_lod[c]]
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, terrain_material)
-	_update_soil_textures(cx, cz, colors, texture, spoil)
-	_chunks[c].mesh = mesh
-	# Only full-detail chunks near the camera cast shadows: gentle distant
-	# ground barely shows them, and each caster costs a draw per cascade.
-	_chunks[c].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _chunk_lod[c] == 0 \
-			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var made := [verts, normals, colors, texture, spoil]
+	if textured:
+		var soil := Image.create_from_data(cv, cv, false, Image.FORMAT_RGBAF, colors.slice(0, cv * cv).to_byte_array())
+		soil.convert(Image.FORMAT_RGBA8)
+		var lumps := Image.create_from_data(cv, cv, false, Image.FORMAT_RGF, texture.slice(0, cv * cv).to_byte_array())
+		lumps.convert(Image.FORMAT_RG8)
+		made.append(soil.get_data())
+		made.append(lumps.get_data())
+	return made
+
+
+## [method _chunk_surface] in C#: cuts out the rows of ground the chunk needs,
+## which are its own and one on either side for the normals.
+func _chunk_surface_native(cx: int, cz: int, step: int, textured: bool) -> Array:
+	var cv := chunk_cells / step + 1
+	var n := verts_per_side
+	var x0 := maxi(cx * chunk_cells - step, 0)
+	var w := mini((cx + 1) * chunk_cells + step, cells) + 1 - x0
+	var h_w := PackedFloat32Array()
+	var l_w := PackedFloat32Array()
+	var m_w := PackedFloat32Array()
+	var c_w := PackedFloat32Array()
+	var g_w := PackedByteArray()
+	var o_w := PackedFloat32Array()
+	var s_w := PackedByteArray()
+	var n_w := PackedByteArray()
+	var y_w := PackedFloat32Array()
+	for lz in range(-1, cv + 1):
+		var a := clampi(cz * chunk_cells + lz * step, 0, cells) * n + x0
+		var b := a + w
+		h_w.append_array(height.slice(a, b))
+		l_w.append_array(loose.slice(a, b))
+		m_w.append_array(loose_mat.slice(a * 4, b * 4))
+		c_w.append_array(compaction.slice(a, b))
+		g_w.append_array(grass.slice(a, b))
+		o_w.append_array(orig.slice(a, b))
+		s_w.append_array(sand_mask.slice(a, b))
+		n_w.append_array(layers.slice(a, b))
+	if n_w.count(0) < n_w.size():  # else nobody looks at it, and it is big
+		for lz in range(-1, cv + 1):
+			var a := (clampi(cz * chunk_cells + lz * step, 0, cells) * n + x0) * LAYERS * 4
+			y_w.append_array(layer_mat.slice(a, a + w * LAYERS * 4))
+	return _mesher.Chunk(Vector2i(cx, cz) * chunk_cells, cv, step, x0, w, textured, h_w, l_w, m_w, c_w, g_w, o_w,
+			s_w, n_w, y_w)
 
 
 ## Gives the shader the soil of a chunk near the camera as textures (see
-## terrain.gdshader), from what its mesh was just built from. Chunks further
-## away, at lower detail, only have it per vertex. If there is any
-## [param spoil] in it, clods are scattered over that.
-func _update_soil_textures(cx: int, cz: int, colors: PackedColorArray, texture: PackedVector2Array,
-		spoil: bool) -> void:
+## terrain.gdshader): [param soil] and [param lumps] are the pictures from
+## [method _chunk_surface]. Chunks further away, at lower detail, only have it
+## per vertex. If there is any [param spoil] in it, clods are scattered over that.
+func _update_soil_textures(cx: int, cz: int, soil: PackedByteArray, lumps: PackedByteArray, spoil: bool) -> void:
 	var c := cz * (cells / chunk_cells) + cx
-	var near := _chunk_lod[c] == 0 and _soil_tex != null
-	_chunks[c].set_instance_shader_parameter("layer", c if near else -1)
-	if _clods.has(c):
-		_clods[c].visible = near and spoil
-	if not near:
-		return
 	var cv := chunk_cells + 1
-	var soil := Image.create_from_data(cv, cv, false, Image.FORMAT_RGBAF, colors.slice(0, cv * cv).to_byte_array())
-	soil.convert(Image.FORMAT_RGBA8)
-	_soil_tex.update_layer(soil, c)
-	var lump := Image.create_from_data(cv, cv, false, Image.FORMAT_RGF, texture.slice(0, cv * cv).to_byte_array())
-	lump.convert(Image.FORMAT_RG8)
-	_lump_tex.update_layer(lump, c)
+	_soil_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RGBA8, soil), c)
+	_lump_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RG8, lumps), c)
 	if not spoil or clods_per_cell <= 0.0:
 		return
 	_height_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RF,
