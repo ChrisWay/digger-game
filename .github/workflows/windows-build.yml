@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The .NET build of Godot, so the game gets the fast C# settling solver.
+  # The .NET build of Godot, which the game's C# needs.
   # Keep in step with Godot.NET.Sdk in DiggerGame.csproj.
   GODOT_VERSION: 4.8-stable
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -97,8 +97,8 @@ jobs:
           $finished = $game.WaitForExit(180000)
           if (Test-Path $log) { Get-Content $log }
           if (-not $finished) { $game.Kill(); throw "The game was still running after 3 minutes." }
+          # It stops with code 1 if its C# didn't load.
           if ($game.ExitCode -ne 0) { throw "The game exited with code $($game.ExitCode)." }
-          if (-not (Select-String -Path $log -SimpleMatch "Ground settling: C#" -Quiet)) { throw "The C# solver didn't load." }
           if (Select-String -Path $log -Pattern "SCRIPT ERROR|Parse Error" -Quiet) { throw "The game logged script errors." }
 
   release:

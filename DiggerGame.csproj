@@ -1,7 +1,7 @@
 <Project Sdk="Godot.NET.Sdk/4.8.0">
-  <!-- Optional C# part of the project: the native-speed settling solver
-       and chunk builder (scripts/terrain/SettleSolver.cs). Only built by .NET builds of Godot;
-       the standard build ignores this file and uses the GDScript solver. -->
+  <!-- The C# part of the project: settling the ground and building its meshes
+       (scripts/terrain/SettleSolver.cs). The Sdk version is the version of Godot the
+       project needs. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>

@@ -111,8 +111,8 @@ func _update_stats() -> void:
 	_stats.text = """Frame %.1f ms (%d FPS)   process %.1f ms   draw calls %d
 Physics %.1f ms per step, %d steps this frame
 Machines %.2f ms   soil clumps %.2f ms (%d in flight)   per frame
-Settling (%s, %.2f cm cells): %.2f ms, %d passes, now %d x %d, %d regions, %d cells
-Rain/drying re-check %.2f ms   C# cells copied back %d
+Settling (%.2f cm cells): %.2f ms, %d passes, now %d x %d, %d regions, %d cells
+Rain/drying re-check %.2f ms   cells copied back %d
 Terrain meshes: %.2f ms per frame, %d chunks rebuilt, %d waiting (oldest %d frames)
 Water: %.2f ms, drawing %.2f ms, %d tiles moving of %d, at %d%% speed
 Track marks: %.2f ms, %d tiles""" % [
@@ -121,7 +121,7 @@ Track marks: %.2f ms, %d tiles""" % [
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, steps,
 		_mach_ms, _clump_ms, p._count if p else 0,
-		"C#" if _terrain.uses_native_solver() else "GDScript", _terrain.cell_size * 100.0,
+		_terrain.cell_size * 100.0,
 		_terrain.stats_settle_ms, _terrain.stats_passes, a.size.x, a.size.y,
 		_terrain._regions.size() + (1 if a.has_area() else 0), _terrain.settling_cells(),
 		_terrain.stats_moisture_ms, _terrain.stats_cells_copied,

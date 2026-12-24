@@ -1,7 +1,6 @@
-// Pure C# version of DigTerrain._chunk_surface() (dig_terrain.gd), which
-// explains it: the vertices of one chunk of ground and what its soil looks
-// like. No Godot types, like SettleCore.cs. Keep the two in step;
-// tests/test_chunk_mesh.gd compares them.
+// The vertices of one chunk of ground and what its soil looks like: its colour
+// (with how much grass covers it in alpha), and how lumpy and how loose it is, for
+// terrain.gdshader. No Godot types, like SettleCore.cs.
 
 namespace DiggerGame
 {
