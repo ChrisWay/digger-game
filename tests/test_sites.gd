@@ -237,6 +237,11 @@ func _run() -> void:
 	var newer := good.duplicate()
 	newer[8] = 99
 	_refuses(newer, "a newer version's file")
+	var peak := OS.get_static_memory_peak_usage()
+	_refuses(_claiming(good, Sites.MOST_BYTES + 1), "a file that claims to be huge")
+	check(OS.get_static_memory_peak_usage() - peak < Sites.MOST_BYTES / 2, "without making room for all that")
+	for size: Variant in [-1, 0, 1000, "big"]:
+		_refuses(_claiming(good, size), "one that claims a size of %s" % size)
 	things["Terrain"].cells = 512
 	sites.save_site(3, sites.info(0), things)
 	main.open_site(3)
@@ -275,6 +280,18 @@ func _total(look: Dictionary) -> float:
 	for k in look.SoilParticles.mix.size():
 		mix[k % Soil.COUNT] += look.SoilParticles.mix[k]
 	return out + Soil.in_ground(mix)
+
+
+## The file [param bytes] with another size for what is packed in it.
+func _claiming(bytes: PackedByteArray, size: Variant) -> PackedByteArray:
+	var from := Sites.MAGIC.length() + 4
+	var end := from + 8 + bytes.decode_u64(from)
+	var about: Dictionary = bytes_to_var(bytes.slice(from + 8, end))
+	about.size = size
+	var head := var_to_bytes(about)
+	var out := bytes.slice(0, from + 8)
+	out.encode_u64(from, head.size())
+	return out + head + bytes.slice(end)
 
 
 func _refuses(bytes: PackedByteArray, what: String) -> void:

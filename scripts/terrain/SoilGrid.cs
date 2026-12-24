@@ -190,8 +190,9 @@ namespace DiggerGame
             Array.Copy(Height, Orig, Height.Length);
             Array.Clear(Loose);
             Array.Clear(LooseMat);
+            // Not LayerMat, which means nothing past LayerCount: clearing it would only make the
+            // system find real memory for all of it.
             Array.Clear(LayerCount);
-            Array.Clear(LayerMat);
             Array.Clear(Compaction);
             Array.Fill(Grass, (byte)1);
             Array.Fill(TanCell, (float)Rules.TanLoose[Topsoil]);

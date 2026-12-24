@@ -92,8 +92,9 @@ func flush(budget_ms: float = -1.0) -> int:
 		# Don't start a chunk that would run past the budget (always do one).
 		if budget_ms >= 0.0 and done > 0 and tc - t0 + _chunk_us > budget_ms * 1000.0:
 			break
-		_build(c)
-		_shapes[c].map_data = _ground.ChunkHeights(c)
+		var heights: PackedFloat32Array = _ground.ChunkHeights(c)
+		_build(c, heights)
+		_shapes[c].map_data = heights
 		_ground.ChunkDrawn(c)
 		done += 1
 		_chunk_us = lerpf(_chunk_us, float(Time.get_ticks_usec() - tc), 0.3)
@@ -148,7 +149,9 @@ func _update_lods() -> void:
 # Building
 # --------------------------------------------------------------------------
 
-func _build(c: int) -> void:
+## Makes the mesh of chunk [param c]. [param heights] are those of its columns, if
+## they are at hand: they are only needed where there is spoil near the camera.
+func _build(c: int, heights := PackedFloat32Array()) -> void:
 	var near := _lod[c] == 0 and _soil_tex != null
 	var made: Array = _ground.ChunkMesh(c, LOD_STEPS[_lod[c]], near)
 	var arrays := []
@@ -166,7 +169,7 @@ func _build(c: int) -> void:
 	if _clods.has(c):
 		_clods[c].visible = near and spoil
 	if near:
-		_update_soil_textures(c, made[5], made[6], spoil)
+		_update_soil_textures(c, made[5], made[6], spoil, heights)
 	_chunks[c].mesh = mesh
 	# Only full-detail chunks near the camera cast shadows: gentle distant
 	# ground barely shows them, and each caster costs a draw per cascade.
@@ -210,14 +213,17 @@ func _edge_vertex(side: int, k: int, cv: int) -> int:
 ## Gives the shader the soil of a chunk near the camera as textures (see
 ## terrain.gdshader): [param soil] and [param lumps] are the bytes of the pictures.
 ## Chunks further away, at lower detail, only have it per vertex. If there is any
-## [param spoil] in it, clods are scattered over that.
-func _update_soil_textures(c: int, soil: PackedByteArray, lumps: PackedByteArray, spoil: bool) -> void:
+## [param spoil] in it, clods are scattered over that, at [param heights] (see
+## [method _build]).
+func _update_soil_textures(c: int, soil: PackedByteArray, lumps: PackedByteArray, spoil: bool,
+		heights: PackedFloat32Array) -> void:
 	var cv := _terrain.chunk_cells + 1
 	_soil_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RGBA8, soil), c)
 	_lump_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RG8, lumps), c)
 	if not spoil or _terrain.clods_per_cell <= 0.0:
 		return
-	var heights: PackedFloat32Array = _ground.ChunkHeights(c)
+	if heights.is_empty():
+		heights = _ground.ChunkHeights(c)
 	_height_tex.update_layer(Image.create_from_data(cv, cv, false, Image.FORMAT_RF, heights.to_byte_array()), c)
 	if not _clods.has(c):
 		_clods[c] = _add_clods(c)
