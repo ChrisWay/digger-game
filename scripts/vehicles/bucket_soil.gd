@@ -47,16 +47,31 @@ var _fall := 0.0  ## how fast it was coming down last step, m/s
 ## Points over the outside of the bucket's back, in local space
 ## (see [method set_shell]).
 var _shell := PackedVector3Array()
+## Which way the back runs at each of those (unit).
+var _shell_slope := PackedVector3Array()
 var _shell_forward := Vector3.FORWARD
-var _shell_across := 1
+## The same back as a (z, y) line, cutting edge included.
+var _profile := PackedVector2Array()
 ## Where the back rests on ground that holds it (local), and how far it is
 ## into it (m, 0 = not resting). See [method find_rest].
 var rest_local := Vector3.ZERO
 var rest_depth := 0.0
+## How far the ground there still gives way to it: 1 for fresh loose soil (or
+## nothing there), 0 for firm ground.
+var rest_give := 1.0
 ## The back settles this far into firm ground.
 const REST_SINK := 0.02
+## The back clears loose soil to this far below it, so that a little sliding back
+## in and the clods on it don't show through the bucket's floor.
+const CLEARANCE := 0.05
 ## Pushing down this far packs loose soil firm (GUESS).
 const PACK_DEPTH := 0.15
+## Soil the bucket pushes along is heaped up no steeper than this: a little
+## gentler than loose soil slides at.
+const HEAP_SLOPE := 0.5
+## How far that heap can spread: patches ahead of the face, and past each end.
+const HEAP_ROWS := 6
+const HEAP_ENDS := 2
 
 var _prev_xf := Transform3D.IDENTITY
 var _has_prev := false
@@ -123,21 +138,17 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 					fill = Soil.total(load_mix)
 				else:
 					# Heap it up clear of the next cut so it is pushed along,
-					# not cut again on the spot.
-					# A lot at once goes over a wider patch, as a heap would.
+					# not cut again on the spot. A lot at once goes over a
+					# wider patch, as a heap would.
 					var dep_r := maxf(maxf(width * 0.3, 0.2), 1.4 * pow(cut_total, 1.0 / 3.0))
-					var ahead := edge + flat.normalized() * (r + dep_r + 0.1)
-					# All along the face that pushes it, not on one spot in
-					# the middle, where it would stand up in a spike.
-					var along := flat.normalized().cross(Vector3.UP)
+					var dir := Vector2(flat.x, flat.z).normalized()
+					var along := Vector3(-dir.y, 0.0, dir.x)
 					var face := width * absf(along.dot(side)) + absf(along.dot(edge - xf.origin))
-					var spots := maxi(1, int(ceil(face / dep_r)))
-					for k in spots:
-						var off := (float(k) + 0.5) / spots - 0.5
-						terrain.deposit(ahead + along * off * face, dep_r, cut_total / spots, cut_mix)
+					_heap_against(terrain, Vector2(edge.x, edge.z) + dir * (r + dep_r + 0.1), dir, face, dep_r,
+							cut_total, cut_mix)
 	if noise:
 		_make_noise(xf, vel, terrain, cut_mix, solid_cut / cut_total if cut_total > 0.0 else -1.0, in_ground)
-	_squash(xf, was, terrain, delta)
+	_push_soil(xf, was, terrain, delta)
 	# Spill whatever the bucket can't hold at its current tilt, once it is
 	# out of the ground: while the edge is buried the ground around it keeps
 	# the load in (otherwise soil would pour out of an open bucket as fast
@@ -160,10 +171,11 @@ func _make_noise(xf: Transform3D, vel: Vector3, terrain: DigTerrain, cut_mix: Ar
 		in_ground: bool) -> void:
 	var edge := xf * edge_local
 	var touching := in_ground
-	if not touching and rest_depth > 0.0:
-		# Dragging its back. This may be from a while ago if it isn't in use.
+	if not touching and rest_give < 0.9:
+		# Landing on its back or dragging it. This may be from a while ago if it
+		# isn't in use.
 		var back := xf * rest_local
-		touching = back.y < terrain.get_firm_height_at(back) + 0.01
+		touching = back.y < terrain.get_height_at(back) + CLEARANCE + 0.03
 	if touching:
 		var hard := clampf(terrain.dig_strength_at(edge + Vector3.DOWN * 0.03) * 1.5, 0.0, 1.0) if firm < 0.0 else firm
 		if not _in_ground and _has_prev:
@@ -179,13 +191,18 @@ func _make_noise(xf: Transform3D, vel: Vector3, terrain: DigTerrain, cut_mix: Ar
 ## points when it lies flat.
 func set_shell(profile: PackedVector2Array, forward: Vector3) -> void:
 	_shell.clear()
+	_shell_slope.clear()
+	_profile = profile
 	_shell_forward = forward.normalized()
-	var across: Array[float] = [-0.45, 0.0, 0.45]
-	_shell_across = across.size()
+	# Clear of the sides, where the ground slopes up to what is left standing
+	# beside the bucket.
+	var across: Array[float] = [-0.3, 0.0, 0.3]
 	# Not the cutting edge itself: that cuts instead of resting.
 	for k in profile.size() - 1:
+		var run := (profile[k + 1] - profile[maxi(k - 1, 0)]).normalized()
 		for x in across:
 			_shell.append(Vector3(x * width, profile[k].y, profile[k].x))
+			_shell_slope.append(Vector3(0.0, run.y, run.x))
 
 
 ## 1 with the bucket lying on its back, 0 with its teeth pointing down into the
@@ -194,61 +211,230 @@ func _lying(xf: Transform3D) -> float:
 	return 1.0 - smoothstep(0.55, 0.8, -(xf.basis * _shell_forward).normalized().y)
 
 
-## Finds where the back of the bucket is resting on firm ground, if anywhere,
-## and stores it in [member rest_local] and [member rest_depth].
+## Finds where the back of the bucket bears hardest on the ground, if anywhere,
+## and stores it in [member rest_local], [member rest_depth] and
+## [member rest_give].
 func find_rest(node: Node3D, terrain: DigTerrain) -> void:
 	rest_depth = 0.0
+	rest_give = 1.0
 	var xf := node.global_transform
 	if _shell.is_empty() or xf.origin.y > terrain.get_height_at(xf.origin) + edge_local.length() * 1.5:
 		return
 	var lying := _lying(xf)
-	if lying <= 0.0:
+	if lying <= 0.01:
 		return
-	var spare := (1.0 - lying) * edge_local.length() * 0.6
-	for p in _shell:
+	# Tipped up, more and more of it follows the teeth into the cut.
+	var spare := (1.0 / lying - 1.0) * edge_local.length() * 0.3
+	# Loose soil packs down before it holds, this far at most.
+	var soft := terrain.sink_depth * DigTerrain.SINK_SHARE
+	var least := soft
+	for k in _shell.size():
+		var p := _shell[k]
+		# Only where it faces the ground: soil banked up against its ends holds
+		# nothing up.
+		if absf((xf.basis * _shell_slope[k]).y) > 0.6:
+			continue
 		var w := xf * p
-		var d := terrain.get_firm_height_at(w) - w.y - spare
-		if d > rest_depth:
-			rest_depth = d
+		w.y += spare - REST_SINK
+		var left := w.y - terrain.get_firm_height_at(w)
+		if left > soft + 0.05:
+			continue
+		# It takes hold over the last few centimetres above the surface: all at
+		# once, a bucket sliding over uneven ground was dropped and caught again.
+		left += maxf(w.y + REST_SINK - CLEARANCE - terrain.get_height_at(w), 0.0) * 5.0
+		if left < least:
+			least = left
 			rest_local = p
+	rest_depth = maxf(-least, 0.0)
+	rest_give = clampf(least / soft, 0.0, 1.0)
 
 
 ## Force (N) the ground holds up the back of the bucket with (see
-## [method bearing]).
+## [method bearing]). Loose soil holds it better the further it has packed down.
 func rest_bearing(node: Node3D, terrain: DigTerrain) -> float:
 	var at := node.global_transform * rest_local + Vector3.DOWN * 0.05
 	# Spoil packs under a flat push, so it holds better than it cuts.
-	return BEARING_PRESSURE * maxf(terrain.dig_strength_at(at), 0.35) * width * edge_local.length() * 0.7
+	return BEARING_PRESSURE * maxf(terrain.dig_strength_at(at), 0.35) * width * edge_local.length() * 0.7 * (1.0 - rest_give)
 
 
-## Squashes loose soil out from under the back of the bucket where that has gone
-## down since it was at [param was], and packs what stays, so the bucket settles
-## into a heap and then rests on it. Each spot shifts only the soil it moved
-## through: a bucket curled deep in loose soil has metres of it on top, and
-## throwing all of that aside shot up in a spike.
-func _squash(xf: Transform3D, was: Transform3D, terrain: DigTerrain, delta: float) -> void:
-	if _shell.is_empty() or _lying(xf) <= 0.0:
+## The underside of the bucket as it is at [param xf]: how low it reaches at each
+## distance along the ground from its hinge. The bucket is the same all the way
+## across, so that is all there is to it.
+class Underside:
+	var at := Vector2.ZERO      ## the hinge, from above
+	var side := Vector2.RIGHT   ## across the bucket
+	var along := Vector2.DOWN   ## along it, square to that
+	var lean := 0.0             ## rise per metre to the side
+	var from := 0.0             ## where [member low] starts, m along
+	var to := 0.0
+	var low := PackedFloat32Array()
+	var bottom := INF
+	var top := -INF             ## its rim
+
+	const STEP := 0.05
+
+	func _init(xf: Transform3D, profile: PackedVector2Array) -> void:
+		at = Vector2(xf.origin.x, xf.origin.z)
+		var across := xf.basis.x.normalized()
+		side = Vector2(across.x, across.z).normalized()
+		along = Vector2(-side.y, side.x)
+		lean = across.y / maxf(Vector2(across.x, across.z).length(), 0.1)
+		var line := PackedVector2Array()
+		from = INF
+		to = -INF
+		for q in profile:
+			var w := xf * Vector3(0.0, q.y, q.x)
+			var p := Vector2((Vector2(w.x, w.z) - at).dot(along), w.y)
+			line.append(p)
+			from = minf(from, p.x)
+			to = maxf(to, p.x)
+			bottom = minf(bottom, p.y)
+			top = maxf(top, p.y)
+		low.resize(int(ceil((to - from) / STEP)) + 1)
+		low.fill(INF)
+		for k in line.size() - 1:
+			var a := line[k] if line[k].x < line[k + 1].x else line[k + 1]
+			var b := line[k + 1] if line[k].x < line[k + 1].x else line[k]
+			var first := int(floor((a.x - from) / STEP))
+			var last := mini(int(ceil((b.x - from) / STEP)), low.size() - 1)
+			for i in range(first, last + 1):
+				var t := clampf((from + i * STEP - a.x) / maxf(b.x - a.x, 1e-5), 0.0, 1.0)
+				low[i] = minf(low[i], lerpf(a.y, b.y, t))
+		# The ground is straight from one grid point to the next: where the
+		# bucket slopes up steeply that would cut through it, so keep to the
+		# lowest near each spot.
+		var line_low := low.duplicate()
+		for i in low.size():
+			low[i] = minf(line_low[i], minf(line_low[maxi(i - 1, 0)], line_low[mini(i + 1, low.size() - 1)]))
+
+	## Height of the underside over [param p], or INF if that is more than
+	## [param margin] outside the bucket.
+	func over(p: Vector2, half_width: float, margin: float) -> float:
+		var d := p - at
+		var x := d.dot(side)
+		var s := d.dot(along)
+		if absf(x) > half_width + margin or s < from - margin or s > to + margin:
+			return INF
+		var g := (clampf(s, from, to) - from) / STEP
+		var i := mini(int(g), low.size() - 1)
+		return lerpf(low[i], low[mini(i + 1, low.size() - 1)], g - i) + lean * clampf(x, -half_width, half_width)
+
+	## How far it reaches from the hinge towards [param dir] (unit).
+	func reach(dir: Vector2, half_width: float) -> float:
+		var s := dir.dot(along)
+		return absf(dir.dot(side)) * half_width + maxf(s * from, s * to)
+
+
+## The back of the bucket is solid: loose soil it moves into is pushed along
+## ahead of it, or out to either side where it only goes down, and what it goes
+## down on is packed. So dragged over a heap it strikes the top off, and the heap
+## never stands inside it. Where the ground is higher than the bucket's rim, each
+## spot loses only what the back moved through: a bucket curled deep in loose soil
+## has metres of it on top, and throwing all of that aside shot up in a spike.
+func _push_soil(xf: Transform3D, was: Transform3D, terrain: DigTerrain, delta: float) -> void:
+	if _profile.is_empty():
 		return
-	var aside := xf.basis * _shell_forward
-	aside.y = 0.0
-	if aside.length_squared() < 1e-6:
+	var moved := (xf * (edge_local * 0.5)) - (was * (edge_local * 0.5))
+	var flat := Vector2(moved.x, moved.z)
+	# Digging, the back follows the teeth into the cut and pushes nothing.
+	var mouth := xf.basis * mouth_local
+	var heel_first := 0.0
+	if flat.length() > 0.02 * delta:
+		heel_first = clampf(-flat.normalized().dot(Vector2(mouth.x, mouth.z)) * 2.0, 0.0, 1.0)
+	var part := maxf(_lying(xf), heel_first)
+	if part <= 0.0 or moved.length() + (xf.basis.z - was.basis.z).length() < 0.02 * delta:
 		return
-	aside = aside.normalized()
-	for x in _shell_across:
-		var deepest := 0.02
-		var drop := 0.0
-		var at := Vector3.ZERO
-		for k in range(x, _shell.size(), _shell_across):
-			var w := xf * _shell[k]
-			var d := terrain.get_height_at(w) - w.y
-			var down := (was * _shell[k]).y - w.y
-			if d > deepest and down > 0.02 * delta:
-				deepest = d
-				drop = down
-				at = w
-		if drop > 0.0:
-			terrain.press(at, maxf(width * 0.25, edge_local.length() * 0.35), at.y, aside,
-					drop / PACK_DEPTH, 1.0, drop)
+	var now := Underside.new(xf, _profile)
+	var half := width * 0.5
+	var margin := terrain.cell_size * 0.5
+	var area := Rect2(now.at + now.along * now.from, Vector2.ZERO)
+	for end: float in [now.from, now.to]:
+		for x: float in [-half, half]:
+			area = area.expand(now.at + now.along * end + now.side * x)
+	var a := terrain._world_to_grid(Vector3(area.position.x, 0.0, area.position.y)).ceil()
+	var b := terrain._world_to_grid(Vector3(area.end.x, 0.0, area.end.y)).floor()
+	var rect := terrain._clip(Rect2i(Vector2i(a), Vector2i(b - a) + Vector2i.ONE).grow(1))
+	var corner := terrain.to_global(Vector3(-0.5, 0.0, -0.5) * terrain.cells * terrain.cell_size)
+	var before := Underside.new(was, _profile)
+	var sunk := maxf(-moved.y, 0.0)
+	var columns: Array[Vector2i] = []
+	var down_to := PackedFloat32Array()
+	var most := PackedFloat32Array()
+	var pack := PackedFloat32Array()
+	for z in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var p := Vector2(corner.x + x * terrain.cell_size, corner.z + z * terrain.cell_size)
+			var y := now.over(p, half, margin) - CLEARANCE
+			if terrain.height[terrain._idx(x, z)] + corner.y < y - 0.005:
+				continue
+			var y_was := before.over(p, half, margin) - CLEARANCE
+			var drop := now.top - y if y_was == INF else maxf(y_was - y, 0.0)
+			columns.append(Vector2i(x, z))
+			down_to.append(y)
+			most.append(drop * part)
+			# What it slides over packs less than what it is pressed down on.
+			pack.append(minf(drop, sunk + 0.3 * drop) / PACK_DEPTH)
+	# Soil pushed onto a parked machine's bucket from elsewhere stays there, mostly:
+	# shifting on its wheels a little, the bucket threw it all back out.
+	var limit := 1.5 * width * edge_local.length() * moved.length()
+	var mix := Soil.empty()
+	var cut := terrain.strike_off(rect, columns, down_to, most, pack, lerpf(now.bottom, now.top, part), limit, mix)
+	if cut <= 0.0:
+		return
+	if flat.length() > absf(moved.y) * 0.5:
+		_heap_up(terrain, now, flat.normalized(), cut, mix)
+	else:
+		_heap_up(terrain, now, now.along, cut * 0.5, mix)
+		_heap_up(terrain, now, -now.along, cut * 0.5, mix)
+
+
+## Heaps [param volume] of soil up just clear of the bucket on the side facing
+## [param dir], along the face that pushes it.
+func _heap_up(terrain: DigTerrain, under: Underside, dir: Vector2, volume: float, mix: Array[float]) -> void:
+	var spill := maxf(maxf(width * 0.25, 0.2), 1.4 * pow(volume, 1.0 / 3.0))
+	var across := dir.orthogonal()
+	var left := under.reach(across, width * 0.5)
+	var right := under.reach(-across, width * 0.5)
+	var middle := under.at + dir * (under.reach(dir, width * 0.5) + spill + terrain.cell_size * 0.5) \
+			+ across * (left - right) * 0.5
+	_heap_against(terrain, middle, dir, left + right, spill, volume, mix)
+
+
+## Adds [param volume] of soil to the heap that a face [param face] metres wide
+## pushes along towards [param dir] (unit), in patches of [param radius].
+## [param middle] is the nearest spot to the face it can go. A heap can't stand
+## steeper than it slides, so once it is high against the face, more runs down its
+## front and out past the ends. Always dropping it in the same place piled it up
+## faster than it could slide off, into a spike twice as high as the bucket.
+func _heap_against(terrain: DigTerrain, middle: Vector2, dir: Vector2, face: float, radius: float, volume: float,
+		mix: Array[float]) -> void:
+	var across := dir.orthogonal()
+	var spots := maxi(1, ceili(face / radius))
+	var gap := face / spots
+	var at: Array[Vector2] = []
+	# How high the ground would be at the face, if it sloped down from there.
+	var level := PackedFloat32Array()
+	for row in HEAP_ROWS:
+		for k in range(-HEAP_ENDS, spots + HEAP_ENDS):
+			var off := (k + 0.5) * gap - face * 0.5
+			var out := row * radius
+			var p := middle + dir * out + across * off
+			at.append(p)
+			level.append(terrain.get_height_at(Vector3(p.x, 0.0, p.y))
+					+ HEAP_SLOPE * Vector2(out, maxf(absf(off) - (face - gap) * 0.5, 0.0)).length())
+	# Each patch where it is lowest, counting those before it.
+	var rise := volume / spots / (radius * radius)
+	for n in spots:
+		var best := 0
+		for k in level.size():
+			if level[k] < level[best]:
+				best = k
+		level[best] += rise
+		var p := terrain.roll(Vector3(at[best].x, 0.0, at[best].y))
+		# Not back under the bucket.
+		if (Vector2(p.x, p.z) - middle).dot(dir) < 0.0:
+			p = Vector3(at[best].x, 0.0, at[best].y)
+		terrain.deposit(p, radius, volume / spots, mix)
 
 
 ## How freely the bucket can move in world direction [param dir] (0..1),
