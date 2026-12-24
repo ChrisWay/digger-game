@@ -124,6 +124,8 @@ func _physics_process(delta: float) -> void:
 		if not _try_move(global_position + fwd * speed * delta, yaw, blend):
 			speed = 0.0
 	_drum_phase += speed * delta
+	if speed != 0.0:
+		_roll_noise(speed, speed)
 	_drum_spin.rotation.x = -_drum_phase / drum_radius
 	for t in _tyres:
 		t.rotation.x = -_drum_phase / tyre_radius

@@ -69,6 +69,8 @@ var levers_used := false
 ## 0..1 on a machine driven with a foot throttle, below 0 if its revs are set
 ## by hand.
 var foot_throttle := -1.0
+## What it is doing to the ground that can be heard.
+var noise := GroundNoise.new()
 var _cab_eye: Node3D
 var _rams: Array[HydraulicRam] = []
 var _linkages: Array[BucketLinkage] = []
@@ -603,6 +605,25 @@ func _support_polygon() -> PackedVector2Array:
 	return PackedVector2Array([Vector2(-w, -l), Vector2(w, -l), Vector2(w, l), Vector2(-w, l)])
 
 
+## What marks the ground it drives over.
+func treads() -> Array[GroundMarks.Tread]:
+	return _treads
+
+
+## 0..1: how wet the ground is where it stands. Water counts as soaked.
+func ground_wetness() -> float:
+	return 1.0 if wading > 0.02 else _terrain.moisture
+
+
+## Tracks or wheels rolling at [param left] and [param right] m/s, and being
+## dragged sideways at [param scuff] by turning, for [member noise].
+func _roll_noise(left: float, right: float, scuff := 0.0) -> void:
+	noise.rolling[0] = left
+	noise.rolling[1] = right
+	noise.scuff = scuff
+	noise.on = _terrain.surface_material_at(global_position)
+
+
 ## True while the machine can be driven and worked.
 func can_operate() -> bool:
 	return controls_enabled and not tipped_over
@@ -635,6 +656,7 @@ func stability_text() -> String:
 ## [param tool] and [param node] are the bucket it is working with, if any.
 func _begin_frame(tool: BucketSoil = null, node: Node3D = null) -> void:
 	_frame_t0 = Time.get_ticks_usec()
+	noise.begin()
 	if global_transform.is_equal_approx(_shown_xform):
 		global_transform = _tilt_xform
 	if node != _tool_node:
@@ -863,6 +885,7 @@ func _stability_body(delta: float) -> void:
 		tip_angle = 0.0
 		propped = false
 		# Comes down with a thump and a little bounce.
+		noise.hit(-tip_rate * _foot_half_length, 1.0)
 		tip_rate = -tip_rate * 0.15 if tip_rate < -0.4 else 0.0
 	# Once the centre of mass is well past the edge there's no coming back.
 	if tip_angle > deg_to_rad(55.0) and lever > 0.0:

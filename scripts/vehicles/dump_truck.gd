@@ -72,6 +72,11 @@ func try_catch(pos: Vector3, amounts: Array[float]) -> bool:
 	return true
 
 
+## 1 with the body empty, when it booms like a drum, down to 0 when it is full.
+func hollowness() -> float:
+	return clampf(1.0 - fill / (capacity * 0.6), 0.0, 1.0)
+
+
 func reset() -> void:
 	global_transform = _home
 	_snap_to_ground()

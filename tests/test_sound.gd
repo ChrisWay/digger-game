@@ -1,7 +1,7 @@
 extends SceneTree
 ## Headless checks of the sound: how the engine holds its revs, that every
-## machine sounds different and clean, that sound isn't made too far ahead, and
-## the volume settings.
+## machine sounds different and clean, that each soil and tread has its own sound,
+## that the game reports what the ground is doing, and the volume settings.
 ## Run:  godot --headless --path . -s res://tests/test_sound.gd
 
 const DT := 1.0 / 60.0
@@ -37,6 +37,8 @@ func _process(_dt: float) -> bool:
 		_test_synth()
 		_test_rough()
 		_test_loads()
+		_test_soils()
+		_test_treads()
 		_test_settings()
 		main.active.controls_enabled = true
 	elif f == 10:
@@ -50,6 +52,10 @@ func _process(_dt: float) -> bool:
 		main._activate(next)
 	elif f == 60:
 		check(audio.synth.voice == main.active.voice, "changing machine changes the sound")
+		check(audio.ground.tread == main.active.treads()[0].kind and audio.ground.tread != main.machines[0].treads()[0].kind, "and what it drives on")
+		print("In the game")
+		_start_digging()
+	elif f > 60 and _dug():
 		print("ALL TESTS PASSED" if failures == 0 else "%d FAILURES" % failures)
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(cfg))
 		quit(1 if failures > 0 else 0)
@@ -219,3 +225,116 @@ func _test_rough() -> void:
 		check(same[1] < 0.6 and same[1] < same[0] - 0.15,
 				"%s burns unevenly (%.2f alike, %.2f if it were clean)" % [m.display_name, same[1], same[0]])
 		check(same[1] > 0.1, "  but still has a beat")
+
+
+## Digs and drives for real, noting what can be heard, until it all has been.
+var heard := {}
+var hush := 0
+
+
+func _start_digging() -> void:
+	# Soil dropping on the ground beside the machine and into the truck.
+	var soil: Array[float] = [0.0, 0.0, 0.05, 0.0]
+	var beside: Vector3 = main.active.global_position + Vector3(4.0, 0.0, 0.0)
+	beside.y = main.terrain.get_height_at(beside) + 1.0
+	main.get_node("SoilParticles").spawn(beside, Vector3.ZERO, soil, 0.2)
+	var truck = get_nodes_in_group("soil_containers")[0]
+	main.get_node("SoilParticles").spawn(truck.global_position + Vector3.UP * 4.0, Vector3.ZERO, soil, 0.2)
+	Input.action_press("boom_down")
+	Input.action_press("drive_back")
+	hush = Time.get_ticks_msec() + 15000
+
+
+func _dug() -> bool:
+	var g = audio.ground
+	for what: Array in [["soil landing", g._landing[Soil.SAND] > 0.01], ["the truck's body booming", g._truck > 0.01],
+			["tracks rolling", g._roll[0] > 0.3], ["the bucket hitting the ground", g._thud > 0.05],
+			["the bucket scraping", Soil.total(g._scraping) > 0.05]]:
+		if what[1] and not heard.has(what[0]):
+			heard[what[0]] = true
+			check(true, "heard " + what[0])
+	if heard.size() < 5 and Time.get_ticks_msec() < hush:
+		return false
+	check(heard.size() == 5, "heard all five")
+	Input.action_release("boom_down")
+	Input.action_release("drive_back")
+	return true
+
+
+## One second of the ground while [param happens] is called every frame.
+func _ground(m, happens: Callable, wet := 0.0) -> PackedFloat32Array:
+	var g = load("res://scripts/audio/ground_synth.gd").new()
+	g.set_voice(m.voice, m.treads())
+	g.wet = wet
+	var out := PackedFloat32Array()
+	for k in 90:
+		happens.call(g)
+		g.advance(DT)
+		var part: PackedFloat32Array = g.render(367)
+		if k >= 30:
+			out.append_array(part)
+	return out
+
+
+## How bright it sounds: the size of its slope against its own size.
+func _bright(x: PackedFloat32Array) -> float:
+	var slope := 0.0
+	var all := 0.0
+	for k in x.size() - 1:
+		slope += (x[k + 1] - x[k]) ** 2
+		all += x[k] * x[k]
+	return sqrt(slope / all)
+
+
+func _some(material: int, amount: float) -> Array[float]:
+	var mix := Soil.empty()
+	mix[material] = amount
+	return mix
+
+
+func _test_soils() -> void:
+	print("Soils")
+	var m = main.machines[2]
+	var names := ["topsoil", "clay", "sand", "gravel"]
+	var bright := []
+	for k in Soil.COUNT:
+		var land := func(g) -> void: g.soil_landed(_some(k, 0.002), 1.0, 0.0)
+		var x := _ground(m, land)
+		bright.append(_bright(x))
+		var loud := _loudness(x)
+		check(loud > -32.0 and loud < -10.0, "%s lands at %.1f dB, brightness %.2f" % [names[k], loud, bright[k]])
+		check(_bright(_ground(m, land, 1.0)) < bright[k], "  and is duller wet")
+		var slow := _loudness(_ground(m, func(g) -> void: g.scrape = _some(k, 0.1)))
+		var fast := _loudness(_ground(m, func(g) -> void: g.scrape = _some(k, 0.9)))
+		check(fast > slow + 3.0, "  scraped fast it is louder (%.1f dB) than slowly (%.1f dB)" % [fast, slow])
+	check(bright[Soil.CLAY] < bright[Soil.TOPSOIL] and bright[Soil.TOPSOIL] < bright[Soil.GRAVEL]
+			and bright[Soil.GRAVEL] < bright[Soil.SAND], "clay is dullest, then topsoil, gravel and sand")
+	var tip := _some(Soil.TOPSOIL, 0.002)
+	check(_loudness(_ground(m, func(g) -> void: g.soil_landed(tip, 1.0, 1.0)))
+			> _loudness(_ground(m, func(g) -> void: g.soil_landed(tip, 1.0, 0.0))) + 3.0, "an empty truck booms")
+	var slide := _loudness(_ground(m, func(g) -> void: g.soil_slid(0.02, Soil.SAND, 1.0)))
+	check(slide > -35.0, "a bank slides at %.1f dB" % slide)
+	var at: Vector3 = main.active.global_position
+	audio.machine = main.active
+	check(audio._near(at) == 1.0 and audio._near(at + Vector3(30, 0, 0)) < 0.15, "far away is quiet")
+
+
+func _test_treads() -> void:
+	print("Tracks, tyres and drum")
+	for m in main.machines:
+		var x := _ground(m, func(g) -> void: g.rolling = [1.4, 1.4] as Array[float])
+		check(_loudness(x) > -36.0 and _loudness(x) < -10.0, "%s rolls at %.1f dB" % [m.display_name, _loudness(x)])
+	var g = load("res://scripts/audio/ground_synth.gd").new()
+	check(not g.active(), "nothing going on is silent")
+	g.knock(1.0)
+	g.scrape = _some(Soil.GRAVEL, 1.0)
+	g.advance(DT)
+	var peak := 0.0
+	for v in g.render(1000):
+		peak = maxf(peak, absf(v))
+	check(peak > 0.2, "a knock can be heard (%.2f)" % peak)
+	g.scrape = Soil.empty()
+	for k in 180:
+		g.advance(DT)
+		g.render(367)
+	check(not g.active(), "and dies away")

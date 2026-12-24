@@ -27,7 +27,7 @@ var _count := 0
 ## Microseconds spent since the F3 overlay last read it.
 var stats_us := 0
 var _rng := RandomNumberGenerator.new()
-## Optional: told how much soil landed each frame (for sound).
+## Optional: told what soil landed each frame, and where.
 var audio: MachineAudio
 ## Optional: told where soil landed, to throw up dust there.
 var dust: SoilDust
@@ -149,7 +149,9 @@ func _step(delta: float) -> void:
 	var k := 0
 	var g := Vector3(0.0, -gravity, 0.0)
 	var containers := get_tree().get_nodes_in_group("soil_containers")
-	var landed := 0.0
+	var on_ground: Array[float] = Soil.empty()
+	var in_truck: Array[float] = Soil.empty()
+	var truck: DumpTruck
 	var touched_down := [Vector3.ZERO, 0.0, 0]  # last place, total volume, material
 	while k < _count:
 		_vel[k] += g * delta
@@ -161,10 +163,12 @@ func _step(delta: float) -> void:
 			for c in containers:
 				if c.try_catch(_pos[k], mix):
 					caught = true
+					truck = c as DumpTruck
 					break
 		var ground := _terrain.get_height_at(_pos[k])
 		if caught:
-			landed += _vol[k]
+			for m in Soil.COUNT:
+				in_truck[m] += mix[m]
 			_remove(k)
 			continue
 		if _pos[k].y <= ground:
@@ -174,15 +178,18 @@ func _step(delta: float) -> void:
 				_terrain.water.splash(_pos[k], _vol[k])
 			_read_mix(k, mix)
 			_terrain.deposit(_pos[k], maxf(r, _terrain.cell_size), _vol[k], mix)
-			landed += _vol[k]
+			for m in Soil.COUNT:
+				on_ground[m] += mix[m]
 			touched_down = [_pos[k], touched_down[1] + _vol[k], _mat[k]]
 			_remove(k)
 			continue
 		k += 1
-	if dust and landed > 0.0 and touched_down[1] > 0.0:
+	if dust and touched_down[1] > 0.0:
 		dust.soil_landed(touched_down[0], touched_down[1], touched_down[2])
-	if audio and landed > 0.0:
-		audio.soil_landed(landed)
+	if audio and touched_down[1] > 0.0:
+		audio.soil_landed(touched_down[0], on_ground)
+	if audio and truck:
+		audio.soil_landed(truck.global_position, in_truck, truck.hollowness())
 	_update_visuals()
 
 

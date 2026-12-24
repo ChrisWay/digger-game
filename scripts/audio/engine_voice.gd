@@ -1,9 +1,10 @@
 class_name EngineVoice
 extends RefCounted
-## What makes one machine sound different from another: its engine, exhaust and
-## hydraulic pump. [EngineRevs] uses the engine's speeds and [MachineSynth] the
-## rest. The cylinders and rated speeds are from data sheets; everything else
-## is a GUESS, set by looking at the spectrum of the result.
+## What makes one machine sound different from another: its engine, exhaust,
+## hydraulic pump and bucket. [EngineRevs] uses the engine's speeds, [GroundSynth]
+## the bucket and [MachineSynth] the rest. The cylinders and rated speeds are from
+## data sheets; everything else is a GUESS, set by looking at the spectrum of the
+## result.
 
 ## Engine.
 var cylinders := 4
@@ -36,7 +37,13 @@ var pump_teeth := 9.0    ## pistons or teeth passing in one turn of the engine
 var pump_level := 0.3
 var hiss_level := 0.3    ## oil rushing through the valves
 
-var level := 1.0         ## of the whole machine
+## Bucket or blade: the note its steel rings at when soil scrapes along it, and
+## the thud of it or the machine coming down.
+var shell_hz := 700.0
+var shell_level := 0.5
+var thud_hz := 75.0
+
+var level := 1.0         ## of the machine without the ground
 
 
 ## 2.5 t mini digger: a small three cylinder that putters and clatters.
@@ -59,6 +66,9 @@ static func mini_digger() -> EngineVoice:
 	v.pump_level = 0.28
 	v.hiss_level = 0.25
 	v.level = 0.8
+	v.shell_hz = 1050.0
+	v.shell_level = 0.4
+	v.thud_hz = 95.0
 	return v
 
 
@@ -83,6 +93,9 @@ static func backhoe_loader() -> EngineVoice:
 	v.pump_teeth = 12.0
 	v.pump_level = 0.42
 	v.hiss_level = 0.28
+	v.shell_hz = 640.0
+	v.shell_level = 0.5
+	v.thud_hz = 72.0
 	return v
 
 
@@ -107,6 +120,9 @@ static func big_excavator() -> EngineVoice:
 	v.pump_level = 0.36
 	v.hiss_level = 0.4
 	v.level = 1.15
+	v.shell_hz = 430.0
+	v.shell_level = 0.6
+	v.thud_hz = 52.0
 	return v
 
 
@@ -128,4 +144,5 @@ static func roller() -> EngineVoice:
 	v.pump_level = 0.3
 	v.hiss_level = 0.2
 	v.level = 0.95
+	v.thud_hz = 60.0
 	return v

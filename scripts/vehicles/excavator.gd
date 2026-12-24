@@ -109,6 +109,7 @@ func _ready() -> void:
 	_j_bucket.push = bucket_push
 	_foot_half_length = track_length * 0.5
 	_foot_half_width = track_gauge * 0.5
+	bucket_soil.noise = noise
 	bucket_soil.capacity = bucket_capacity
 	bucket_soil.width = bucket_width
 	bucket_soil.edge_local = Vector3(0.0, 0.0, -bucket_length)
@@ -392,6 +393,10 @@ func _drive(travel: float, spin: float, delta: float) -> void:
 	var differ := deg_to_rad(turn_speed_deg) * spin * track_gauge * 0.5
 	_run_track(0, (travel * drive_speed - differ) * delta)
 	_run_track(1, (travel * drive_speed + differ) * delta)
+	if travel != 0.0 or spin != 0.0:
+		# The ends of the tracks slide sideways as it turns.
+		_roll_noise(travel * drive_speed - differ, travel * drive_speed + differ,
+				absf(deg_to_rad(turn_speed_deg) * spin) * track_length * 0.5)
 
 
 ## Runs the left (0) or right (1) track [param dist] metres forward.
@@ -489,14 +494,18 @@ func _blade_freedom(dir: Vector3, turn_sign: float) -> float:
 func _blade_soil(drive: float) -> void:
 	var n := 4
 	var cut_total := 0.0
+	var solid := 0.0
 	var cut_mix: Array[float] = Soil.empty()
 	for k in n:
 		var x := (float(k) / (n - 1) - 0.5) * (blade_width - 0.25)
 		var p := _blade.global_transform * Vector3(x, 0.0, -0.05)
 		if _terrain.get_height_at(p) > p.y + 0.01:
-			cut_total += _terrain.carve(p, 0.22, p.y, INF, cut_mix).x
+			var c := _terrain.carve(p, 0.22, p.y, INF, cut_mix)
+			cut_total += c.x
+			solid += c.y
 	if cut_total <= 0.0:
 		return
+	noise.steel(cut_mix, absf(drive) * drive_speed, solid / cut_total)
 	# Spoil rolls off the front of a forward-moving blade, or the back when
 	# reversing over a heap.
 	var dir := -1.0 if drive >= 0.0 else 1.0

@@ -39,6 +39,10 @@ var resistance := 1.0
 ## grade readout). Only valid once [member has_edge] is true.
 var edge_world := Vector3.ZERO
 var has_edge := false
+## Told what the bucket is scraping through and when it hits the ground.
+var noise: GroundNoise
+var _in_ground := false
+var _fall := 0.0  ## how fast it was coming down last step, m/s
 
 ## Points over the outside of the bucket's back, in local space
 ## (see [method set_shell]).
@@ -72,6 +76,9 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 	var holds := capacity * clampf((mouth.dot(Vector3.UP) + 0.6) / 0.9, 0.0, 1.0)
 	var solid_cut := 0.0
 	var speed := vel.length()
+	var cut_mix: Array[float] = Soil.empty()
+	var cut_total := 0.0
+	var in_ground := edge.y < terrain.get_height_at(edge)
 	if speed > 0.1 and terrain.water and terrain.water.submerged(edge) > 0.0:
 		terrain.water.stir(edge, vel, width * 0.6)
 	if speed > 0.02:
@@ -102,8 +109,6 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 			moved.y = 0.0
 			var swept := width * edge_local.length() * minf(moved.length(), 0.25)
 			var limit := maxf(capacity * HEAP - fill, 0.0) if scooping else swept
-			var cut_mix: Array[float] = Soil.empty()
-			var cut_total := 0.0
 			for k in n:
 				var off := (float(k) + 0.5) / n - 0.5
 				var p := edge + side * off * width
@@ -130,6 +135,8 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 					for k in spots:
 						var off := (float(k) + 0.5) / spots - 0.5
 						terrain.deposit(ahead + along * off * face, dep_r, cut_total / spots, cut_mix)
+	if noise:
+		_make_noise(xf, vel, terrain, cut_mix, solid_cut / cut_total if cut_total > 0.0 else -1.0, in_ground)
 	_squash(xf, was, terrain, delta)
 	# Spill whatever the bucket can't hold at its current tilt, once it is
 	# out of the ground: while the edge is buried the ground around it keeps
@@ -145,6 +152,26 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 			particles.spawn(lip, vel * 0.5, poured, width * 0.35)
 		else:
 			terrain.deposit(lip, width * 0.5, amount, poured)
+
+
+## Tells [member noise] what the bucket did this step. [param firm] is the share
+## of what it cut that was undisturbed, or below 0 if it cut nothing.
+func _make_noise(xf: Transform3D, vel: Vector3, terrain: DigTerrain, cut_mix: Array[float], firm: float,
+		in_ground: bool) -> void:
+	var edge := xf * edge_local
+	var touching := in_ground
+	if not touching and rest_depth > 0.0:
+		# Dragging its back. This may be from a while ago if it isn't in use.
+		var back := xf * rest_local
+		touching = back.y < terrain.get_firm_height_at(back) + 0.01
+	if touching:
+		var hard := clampf(terrain.dig_strength_at(edge + Vector3.DOWN * 0.03) * 1.5, 0.0, 1.0) if firm < 0.0 else firm
+		if not _in_ground and _has_prev:
+			# It may already have been stopped by the ground this step.
+			noise.hit(maxf(-vel.y, _fall), lerpf(0.35, 0.8, hard))
+		noise.steel(cut_mix if firm >= 0.0 else Soil.pure(terrain.surface_material_at(edge)), vel.length(), hard)
+	_in_ground = touching
+	_fall = -vel.y
 
 
 ## Describes the outside of the bucket from its [param profile], a (z, y) line
