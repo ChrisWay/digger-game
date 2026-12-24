@@ -56,10 +56,19 @@ var _ground_y := 0.0
 var _pitch := 0.0
 var _roll := 0.0
 var _initialised := false
-## 0..1 engine demand, oil flow and end-stop pressure, for [MachineAudio].
+## What it sounds like, and what it is doing now, for [MachineAudio]: 0..1
+## engine load, oil flow, oil blowing off through the relief valve and shaking
+## of a roller's drum.
+var voice := EngineVoice.new()
 var engine_load := 0.0
 var hydraulic_flow := 0.0
 var relief_valve := 0.0
+var drum_shake := 0.0
+## True while the operator is asking it to do anything.
+var levers_used := false
+## 0..1 on a machine driven with a foot throttle, below 0 if its revs are set
+## by hand.
+var foot_throttle := -1.0
 var _cab_eye: Node3D
 var _rams: Array[HydraulicRam] = []
 var _linkages: Array[BucketLinkage] = []
@@ -347,14 +356,28 @@ func _lift_force(edge: Vector3) -> Vector2:
 
 ## Updates the audio-facing state from the operator's inputs. [param joints]
 ## are the arm inputs (-1..1); [param at_stop] is how many of them are pushing
-## against an end stop; [param travel] is the drive demand.
+## against an end stop; [param travel] is the drive demand; [param resistance]
+## is how freely the bucket moves (1 = in the air, 0 = stalled).
 func _set_hydraulics(joints: Array[float], at_stop: int, travel: float, resistance: float) -> void:
 	var flow := 0.0
 	for j in joints:
 		flow += absf(j)
+	var digging := clampf(1.0 - resistance, 0.0, 1.0)
 	hydraulic_flow = clampf(flow / 2.0, 0.0, 1.0)
-	relief_valve = clampf(at_stop + (1.0 - resistance) * 1.5, 0.0, 1.0)
-	engine_load = clampf(hydraulic_flow * 0.7 + absf(travel) * 0.6 + relief_valve * 0.5, 0.0, 1.0)
+	# It blows when a ram can't move: at its end, or stalled in hard ground.
+	relief_valve = clampf(at_stop + smoothstep(0.75, 1.0, digging), 0.0, 1.0)
+	levers_used = flow > 0.01 or absf(travel) > 0.01 or digging > 0.01
+	engine_load = clampf(hydraulic_flow * 0.35 + absf(travel) * 0.45 + digging * 0.55 + minf(at_stop, 1) * 0.35, 0.0, 1.0)
+
+
+## How many joints are being pushed against the end of their travel. Each is
+## [angle, input, lowest, highest].
+func _at_stops(joints: Array) -> int:
+	var n := 0
+	for j: Array in joints:
+		if (j[1] > 0.1 and j[0] >= j[3]) or (j[1] < -0.1 and j[0] <= j[2]):
+			n += 1
+	return n
 
 
 ## Ground contacts as [local position, radius, contacts in a row, share of

@@ -147,6 +147,8 @@ left joystick is the arrow keys and the right joystick is IJKL.
 | Reset the site, or start the level again | `F5` | |
 | Fullscreen on / off (or drag the window edges to resize) | `F11` | |
 | Timing overlay (where the frame time goes) | `F3` | |
+| Quieter / louder (or the slider in the menu) | `-` / `=` | |
+| Sound off / on | `N` | |
 | Hide help | `H` | |
 
 In **free camera** mode the machine is parked and a debug terrain brush is
@@ -491,11 +493,24 @@ isn't opened or changed, and the menu says why.
 
 ## Sound
 
-`scripts/audio/machine_audio.gd` synthesises the active machine's sound on
-the fly, so there are no audio files: a 4-cylinder diesel whose revs rise
-with demand, a hydraulic pump whine that follows the oil flow, a relief-valve
-squeal when a ram is held against its end stop or the bucket is fighting
-hard ground, and a rumble when soil lands.
+The sound is synthesised on the fly, so there are no audio files. What you hear
+is the machine you are driving:
+
+- `EngineVoice` holds what makes each machine sound like itself: a three
+  cylinder mini digger, a four cylinder backhoe loader and roller, and a big six
+  cylinder excavator, each with its own revs, exhaust, clatter and pump.
+- `EngineRevs` is the engine and its governor. As on a real digger the revs are
+  set and held, not driven by the levers: hard digging makes the engine sag and
+  labour, and four seconds after you let go of the levers it drops to idle. The
+  backhoe loader has a foot throttle instead while you drive it.
+- `MachineSynth` turns that into samples: exhaust puffs ringing the silencer,
+  combustion clatter, fan, pump whine, valve hiss, a squeal when a relief valve
+  blows (a ram held at its end stop, or stalled in hard ground), the roller's
+  drum and a rumble when soil lands.
+- `MachineAudio` plays it. It keeps only about 40 ms of sound waiting at 60
+  frames a second, so the sound follows the levers. If the frame rate drops it
+  keeps more, so it doesn't break up.
+- `SoundSettings` is the volume and mute, saved in `user://sound.cfg`.
 
 ## Tests
 
@@ -519,6 +534,7 @@ godot --headless --path . -s res://tests/test_water.gd
 godot --headless --path . -s res://tests/test_sites.gd
 godot --headless --path . -s res://tests/test_models.gd
 godot --headless --fixed-fps 60 --path . -s res://tests/test_marks.gd
+godot --headless --path . -s res://tests/test_sound.gd
 ```
 
 The C# solver has plain .NET tests (no Godot needed). They replay a scenario
@@ -550,7 +566,7 @@ scripts/career/          Levels, unlocking, stars and saved progress
 scripts/site/            Saved free dig sites
 scripts/training/        Training lessons and their steps
 scripts/world/           Weather (rain, wetness), water and pumps, track and tyre marks, scenery
-scripts/audio/           Procedural machine sound
+scripts/audio/           Procedural machine sound, volume and mute
 scripts/ui/              HUD, help, level menu, lesson panel and control diagram
 tests/                   Headless tests (tests/csharp: .NET tests for the C# solver)
 ```

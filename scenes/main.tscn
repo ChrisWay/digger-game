@@ -1,4 +1,4 @@
-[gd_scene load_steps=30 format=3]
+[gd_scene load_steps=31 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="0_main"]
 [ext_resource type="Script" path="res://scripts/terrain/dig_terrain.gd" id="1_terrain"]
@@ -26,6 +26,7 @@
 [ext_resource type="Script" path="res://scripts/world/site_water.gd" id="23_water"]
 [ext_resource type="Script" path="res://scripts/site/sites.gd" id="23_sites"]
 [ext_resource type="Script" path="res://scripts/world/ground_marks.gd" id="24_marks"]
+[ext_resource type="Script" path="res://scripts/audio/sound_settings.gd" id="25_sound"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.82, 1)
@@ -169,6 +170,9 @@ script = ExtResource("13_board")
 jobs_path = NodePath("../Jobs")
 terrain_path = NodePath("../Terrain")
 
+[node name="SoundSettings" type="Node" parent="."]
+script = ExtResource("25_sound")
+
 [node name="MachineAudio" type="AudioStreamPlayer" parent="."]
 script = ExtResource("14_audio")
 
@@ -198,3 +202,4 @@ career_path = NodePath("../Career")
 script = ExtResource("22_menu")
 career_path = NodePath("../Career")
 sites_path = NodePath("../Sites")
+sound_path = NodePath("../SoundSettings")

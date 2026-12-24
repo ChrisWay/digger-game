@@ -1,0 +1,193 @@
+extends SceneTree
+## Headless checks of the sound: how the engine holds its revs, that every
+## machine sounds different and clean, that sound isn't made too far ahead, and
+## the volume settings.
+## Run:  godot --headless --path . -s res://tests/test_sound.gd
+
+const DT := 1.0 / 60.0
+
+var main: Node
+var audio
+var settings
+var cfg := "user://test_sound_%d.cfg" % OS.get_process_id()
+var f := 0
+var failures := 0
+
+
+func _initialize() -> void:
+	main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+
+
+func check(cond: bool, msg: String) -> void:
+	print("  ok   " if cond else "  FAIL ", msg)
+	if not cond:
+		failures += 1
+
+
+func _process(_dt: float) -> bool:
+	f += 1
+	if f == 1:
+		audio = main.get_node("MachineAudio")
+		settings = main.get_node("SoundSettings")
+		settings.save_path = cfg
+		for m in main.machines:
+			m.controls_enabled = false
+		_test_revs()
+		_test_synth()
+		_test_loads()
+		_test_settings()
+		main.active.controls_enabled = true
+	elif f == 10:
+		check(audio.synth.voice == main.active.voice, "it plays the machine being driven")
+		check(not audio.synth.working, "nobody is at the levers")
+		Input.action_press("boom_up")
+	elif f == 20:
+		check(audio.synth.working and audio.synth.flow > 0.0, "it hears a lever being pushed")
+		Input.action_release("boom_up")
+		var next = main.machines[2]
+		main._activate(next)
+	elif f == 60:
+		check(audio.synth.voice == main.active.voice, "changing machine changes the sound")
+		print("ALL TESTS PASSED" if failures == 0 else "%d FAILURES" % failures)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(cfg))
+		quit(1 if failures > 0 else 0)
+		return true
+	return false
+
+
+func _run(revs, voice, load: float, working: bool, pedal: float, seconds: float) -> void:
+	for k in int(seconds / DT):
+		revs.step(voice, load, working, pedal, DT)
+
+
+func _test_revs() -> void:
+	print("Revs")
+	for m in main.machines:
+		var v = m.voice
+		var r = load("res://scripts/audio/engine_revs.gd").new()
+		r.reset(v)
+		_run(r, v, 0.0, false, -1.0, 2.0)
+		check(absf(r.rpm - v.idle_rpm) < 10.0, "%s ticks over at %d rpm" % [m.display_name, r.rpm])
+		_run(r, v, 0.0, true, -1.0, 2.0)
+		check(absf(r.rpm - v.work_rpm) < 10.0, "  works at %d rpm" % r.rpm)
+		_run(r, v, 1.0, true, -1.0, 4.0)
+		check(r.rpm < v.work_rpm - v.droop * 0.4 and r.rpm > v.work_rpm - v.droop * 1.5,
+				"  labours at %d rpm under full load" % r.rpm)
+		_run(r, v, 0.0, true, -1.0, 2.0)
+		check(absf(r.rpm - v.work_rpm) < 10.0, "  picks up again")
+		if v.auto_idle:
+			_run(r, v, 0.0, false, -1.0, 3.5)
+			check(absf(r.rpm - v.work_rpm) < 10.0, "  holds its revs just after the levers are let go")
+			_run(r, v, 0.0, false, -1.0, 4.0)
+			check(absf(r.rpm - v.idle_rpm) < 10.0, "  then idles")
+	var v = main.get_node("Machines/BackhoeLoader").voice
+	var r = load("res://scripts/audio/engine_revs.gd").new()
+	r.reset(v)
+	_run(r, v, 0.0, true, 0.5, 3.0)
+	check(absf(r.rpm - (v.idle_rpm + v.top_rpm) * 0.5) < 10.0, "a foot throttle half down gives half the revs")
+	# A slow computer mustn't make the governor hunt.
+	for k in 40:
+		r.step(v, 0.5, true, 1.0, 0.2)
+	check(r.rpm > v.top_rpm - v.droop and r.rpm < v.top_rpm + 5.0, "steady at 5 frames a second")
+
+
+## One second of sound from a synth in a given state, mono.
+func _sound(synth, load: float, flow: float, relief: float, drum := 0.0) -> PackedFloat32Array:
+	synth.load = load
+	synth.flow = flow
+	synth.relief = relief
+	synth.drum = drum
+	synth.working = true
+	var out := PackedFloat32Array()
+	for k in 180:
+		synth.advance(DT)
+		var part: PackedVector2Array = synth.render(367)
+		if k >= 120:
+			for s in part:
+				out.append(s.x)
+	return out
+
+
+func _loudness(x: PackedFloat32Array) -> float:
+	var sum := 0.0
+	for v in x:
+		sum += v * v
+	return linear_to_db(sqrt(sum / x.size()))
+
+
+## Share of the power at a few pitches, as a rough fingerprint.
+func _pitch(x: PackedFloat32Array, hz: float) -> float:
+	var re := 0.0
+	var im := 0.0
+	for k in x.size():
+		re += x[k] * cos(TAU * hz * k / 22050.0)
+		im += x[k] * sin(TAU * hz * k / 22050.0)
+	return sqrt(re * re + im * im) / x.size()
+
+
+func _test_synth() -> void:
+	print("Synth")
+	for m in main.machines:
+		var synth = load("res://scripts/audio/machine_synth.gd").new()
+		synth.set_voice(m.voice)
+		var quiet := _loudness(_sound(synth, 0.0, 0.0, 0.0))
+		var x := _sound(synth, 0.95, 1.0, 1.0, 1.0)
+		var loud := _loudness(x)
+		var peak := 0.0
+		var mean := 0.0
+		for v in x:
+			peak = maxf(peak, absf(v))
+			mean += v / x.size()
+		check(is_finite(loud) and loud > quiet + 1.0 and loud > -24.0 and loud < -8.0,
+				"%s is louder working (%.1f dB) than not (%.1f dB)" % [m.display_name, loud, quiet])
+		check(peak < 0.98 and absf(mean) < 0.02, "  without distortion (peak %.2f)" % peak)
+		# The exhaust fires once per cylinder every two turns.
+		var fire: float = synth.revs.rpm / 120.0 * m.voice.cylinders
+		check(_pitch(x, fire) > 2.0 * _pitch(x, fire * 1.31), "  firing at %.0f Hz" % fire)
+	var synth = load("res://scripts/audio/machine_synth.gd").new()
+	synth.gain = 0.0
+	synth.advance(DT)
+	synth.render(367)
+	var silent := 0.0
+	for v: Vector2 in synth.render(367):
+		silent = maxf(silent, absf(v.x))
+	check(silent == 0.0, "faded out is silent")
+
+
+func _test_loads() -> void:
+	print("What the machine is doing")
+	var m = main.machines[0]
+	m._set_hydraulics([0.0, 0.0] as Array[float], 0, 0.0, 1.0)
+	check(not m.levers_used and m.engine_load == 0.0, "nothing with the levers let go")
+	m._set_hydraulics([1.0, 0.0] as Array[float], 0, 0.0, 1.0)
+	var air: float = m.engine_load
+	check(m.levers_used and m.relief_valve == 0.0, "no relief valve waving the arm about")
+	m._set_hydraulics([1.0, 0.0] as Array[float], 0, 0.0, 0.4)
+	check(m.engine_load > air * 2.0 and m.relief_valve == 0.0, "digging is harder work")
+	m._set_hydraulics([1.0, 0.0] as Array[float], 0, 0.0, 0.0)
+	check(m.relief_valve == 1.0, "stalled in the ground the relief valve blows")
+	m._set_hydraulics([0.0] as Array[float], 1, 0.0, 1.0)
+	check(m.relief_valve == 1.0, "and at the end of a ram")
+	check(m._at_stops([[62.0, 1.0, -38.0, 62.0], [62.0, -1.0, -38.0, 62.0], [0.0, 1.0, -38.0, 62.0]]) == 1,
+			"only a ram pushed further counts")
+
+
+func _test_settings() -> void:
+	print("Volume")
+	settings.set_volume(0.5)
+	check(settings.text() == "Sound 50%" and absf(AudioServer.get_bus_volume_db(0) + 12.04) < 0.1, "sets how loud it is")
+	settings.toggle_mute()
+	check(AudioServer.is_bus_mute(0) and settings.text() == "Sound off", "mutes")
+	settings.save_settings()
+	settings.muted = false
+	settings.volume = 1.0
+	settings.load_settings()
+	check(settings.muted and settings.volume == 0.5, "remembers both")
+	settings.turn(0.1)
+	check(not settings.muted and is_equal_approx(settings.volume, 0.6), "turning it up unmutes it")
+	for k in 9:
+		settings.turn(-0.1)
+	check(settings.volume == 0.0 and AudioServer.is_bus_mute(0), "all the way down is silent")
+	settings.set_volume(0.8)
+	settings.save_settings()

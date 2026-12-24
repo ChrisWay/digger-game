@@ -16,12 +16,17 @@ signal toggled(open: bool)
 
 @export var career_path: NodePath
 @export var sites_path: NodePath
+@export var sound_path: NodePath
 
 ## Seconds between finishing a level and showing the results.
 const RESULTS_AFTER := 1.2
 
 var _career: Career
 var _sites: Sites
+var _sound: SoundSettings
+var _mute: Button
+var _volume: HSlider
+var _chime: AudioStreamPlayer  ## to hear the volume by
 var _root: Control
 var _rank: Label
 var _stars: Label
@@ -47,6 +52,7 @@ func _ready() -> void:
 	layer = 10
 	_career = get_node(career_path) as Career
 	_sites = get_node(sites_path) as Sites
+	_sound = get_node(sound_path) as SoundSettings
 	_career.level_finished.connect(func(l: Level, earned: int, unlocked: Array[Level]) -> void:
 		_pending = [l, earned, unlocked]
 		_results_wait = RESULTS_AFTER)
@@ -54,6 +60,8 @@ func _ready() -> void:
 	_career.level_left.connect(_hide_results)
 	_build_menu()
 	_build_results()
+	_sound.changed.connect(_refresh_sound)
+	_refresh_sound()
 
 
 func is_open() -> bool:
@@ -334,11 +342,44 @@ func _build_menu() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(gap)
+	_add_sound(row)
 	_unlock = _button("", func() -> void:
 		_career.unlock_all = not _career.unlock_all
 		_career.save_progress()
 		_refresh())
 	row.add_child(_unlock)
+
+
+## A button that turns the sound off and on, and a slider for how loud it is.
+func _add_sound(row: Container) -> void:
+	_mute = _button("", func() -> void:
+		_sound.toggle_mute()
+		_try_sound())
+	_mute.custom_minimum_size.x = 116.0
+	row.add_child(_mute)
+	_volume = HSlider.new()
+	_volume.custom_minimum_size = Vector2(150, 0)
+	_volume.size_flags_vertical = Control.SIZE_FILL
+	_volume.max_value = 1.0
+	_volume.step = 0.05
+	_volume.value_changed.connect(func(v: float) -> void:
+		_sound.set_volume(v)
+		_try_sound())
+	row.add_child(_volume)
+	_chime = AudioStreamPlayer.new()
+	_chime.stream = LessonPanel.make_chime()
+	_chime.volume_db = -12.0
+	add_child(_chime)
+
+
+func _refresh_sound() -> void:
+	_mute.text = _sound.text()
+	_volume.set_value_no_signal(_sound.volume)
+
+
+func _try_sound() -> void:
+	if not _chime.playing:
+		_chime.play()
 
 
 ## A heading and the grid for its cards.

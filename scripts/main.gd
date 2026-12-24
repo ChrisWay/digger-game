@@ -45,6 +45,9 @@ func _ready() -> void:
 			c.remember_pose()
 	terrain.save_ground()
 	$SoilParticles.audio = $MachineAudio
+	$SoundSettings.changed.connect(func() -> void:
+		if not menu.is_open():
+			hud.notice($SoundSettings.text(), 1.5))
 	$SoilParticles.dust = $SoilDust
 	hud.job_board = job_board
 	_activate(machines[0])

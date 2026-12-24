@@ -133,7 +133,7 @@ func _build() -> void:
 	_diagram = ControlDiagram.new()
 	v.add_child(_diagram)
 	_chime = AudioStreamPlayer.new()
-	_chime.stream = _make_chime()
+	_chime.stream = make_chime()
 	_chime.volume_db = -12.0
 	add_child(_chime)
 
@@ -150,7 +150,7 @@ func _rich(font_size: int) -> RichTextLabel:
 
 
 ## Two rising notes, synthesised like the rest of the game's sound.
-func _make_chime() -> AudioStreamWAV:
+static func make_chime() -> AudioStreamWAV:
 	const RATE := 22050
 	var n := int(RATE * 0.45)
 	var data := PackedByteArray()

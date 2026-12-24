@@ -34,6 +34,7 @@ var _grade_ground: Label
 const MODE_NAMES := ["Follow camera", "Cab view", "Free camera + terrain brush"]
 const HELP_COMMON := """Camera      C cycle   MMB drag look   Wheel zoom
 Tab         switch machine   M next job   R rain   F5 reset site   F11 fullscreen   F3 stats   H hide help   Esc menu
+- / =       quieter / louder   N sound off / on
             Bars: bucket load, stability (Backspace rights a tipped machine)
 P           pump out water near by (B on a gamepad), again to pick the pump up"""
 const HELP_FREE := """LMB dig   RMB dump   [ ] brush size   I infinite bucket   1-4 infinite topsoil / clay / sand / gravel
