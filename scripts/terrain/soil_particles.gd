@@ -169,6 +169,7 @@ func _step(delta: float) -> void:
 			continue
 		if _pos[k].y <= ground:
 			var r := pow(_vol[k], 1.0 / 3.0) * 1.5
+			_pos[k] = _terrain.roll(_pos[k])
 			if _terrain.water:
 				_terrain.water.splash(_pos[k], _vol[k])
 			_read_mix(k, mix)

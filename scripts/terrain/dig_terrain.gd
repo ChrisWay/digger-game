@@ -203,6 +203,8 @@ const LAYER_SAME := 0.15
 const SLOPE_DEPTH := 0.1
 ## A layer this thick (m) hides the one below it.
 const COVER_DEPTH := 0.05
+const ROLL_WAYS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
+		Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
 const LOD_STEPS := [1, 2, 4, 8]
 ## Material that hasn't moved for this many frames starts from rest again.
 const SLIDE_REST_FRAMES := 10
@@ -384,9 +386,10 @@ func _firm(i: int) -> float:
 ## (less where that is deeper than [member compact_reach]), which lowers it,
 ## and [param displace] is the share of the over-pressed material that gets
 ## shoved aside rather than squeezed in place (a smooth roller drum shoves
-## very little). Native ground is not affected. Returns the volume displaced.
+## very little). No spot loses more than [param most] metres. Native ground is
+## not affected. Returns the volume displaced.
 func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
-		compact_amount: float = 0.0, displace: float = 1.0) -> float:
+		compact_amount: float = 0.0, displace: float = 1.0, most: float = INF) -> float:
 	var g := _world_to_grid(world_pos)
 	var r_cells := maxf(radius / cell_size, 0.75)
 	var rect := _circle_rect(g, r_cells)
@@ -406,7 +409,7 @@ func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
 				_compact(i, compaction[i] + compact_amount * minf(1.0, compact_reach / loose[i]))
 				any = true
 			# Rolled material carries the load instead of being shoved aside.
-			var t := minf(height[i] - local_target, loose[i]) * (1.0 - compaction[i]) * displace
+			var t := minf(minf(height[i] - local_target, loose[i]), most) * (1.0 - compaction[i]) * displace
 			if t > 1e-4:
 				total += _remove(i, t, mix).x
 	if any or total > 0.0:
@@ -609,6 +612,39 @@ func _remove(i: int, t: float, out_mix: Array[float]) -> Vector2:
 	grass[i] = 0
 	_update_cell_tan(i)
 	return Vector2(out * cell_area, out_solid * cell_area)
+
+
+## Where a clump that lands at [param world_pos] comes to rest: it rolls down
+## anything steeper than 45 degrees, for up to [param steps] cells. Slides take
+## time, so without this soil poured on one spot stood up in a spike, and soil
+## spilled down a hole landed on top of its side.
+func roll(world_pos: Vector3, steps := 6) -> Vector3:
+	var g := _world_to_grid(world_pos)
+	var x := clampi(roundi(g.x), 0, cells)
+	var z := clampi(roundi(g.y), 0, cells)
+	var rolled := Vector2i.ZERO
+	for k in steps:
+		var best := Vector2i.ZERO
+		var steepest := 1.0
+		var h := height[_idx(x, z)]
+		for d: Vector2i in ROLL_WAYS:
+			var nx := x + d.x
+			var nz := z + d.y
+			if nx < 0 or nz < 0 or nx > cells or nz > cells:
+				continue
+			var steep := (h - height[_idx(nx, nz)]) / (cell_size * d.length())
+			if steep > steepest:
+				steepest = steep
+				best = d
+		if best == Vector2i.ZERO:
+			break
+		x += best.x
+		z += best.y
+		rolled += best
+	if rolled == Vector2i.ZERO:
+		return world_pos
+	return Vector3(world_pos.x + rolled.x * cell_size, height[_idx(x, z)] + global_position.y,
+			world_pos.z + rolled.y * cell_size)
 
 
 ## Drops [param volume] m^3 of loose material in a soft mound of

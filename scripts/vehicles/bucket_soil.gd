@@ -54,7 +54,7 @@ const REST_SINK := 0.02
 ## Pushing down this far packs loose soil firm (GUESS).
 const PACK_DEPTH := 0.15
 
-var _prev_edge := Vector3.ZERO
+var _prev_xf := Transform3D.IDENTITY
 var _has_prev := false
 
 
@@ -63,11 +63,10 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 	var edge := xf * edge_local
 	edge_world = edge
 	has_edge = true
-	if not _has_prev:
-		_prev_edge = edge
-		_has_prev = true
-	var vel := (edge - _prev_edge) / maxf(delta, 1e-4)
-	_prev_edge = edge
+	var was := _prev_xf if _has_prev else xf
+	_prev_xf = xf
+	_has_prev = true
+	var vel := (edge - was * edge_local) / maxf(delta, 1e-4)
 	var mouth := (xf.basis * mouth_local).normalized()
 	# How much the bucket can hold at its current tilt.
 	var holds := capacity * clampf((mouth.dot(Vector3.UP) + 0.6) / 0.9, 0.0, 1.0)
@@ -97,7 +96,11 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 			# Shoving moves only what the bucket's side or back sweeps through.
 			# Without that limit a deep bucket threw the whole depth of ground
 			# above it onto one spot, which shot up in a spike.
-			var swept := width * edge_local.length() * minf(flat.length() * delta, 0.25)
+			# Turning about its hinge it sweeps half of what it does moving
+			# along whole.
+			var moved := (edge - was * edge_local + xf.origin - was.origin) * 0.5
+			moved.y = 0.0
+			var swept := width * edge_local.length() * minf(moved.length(), 0.25)
 			var limit := maxf(capacity * HEAP - fill, 0.0) if scooping else swept
 			var cut_mix: Array[float] = Soil.empty()
 			var cut_total := 0.0
@@ -119,9 +122,15 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 					# A lot at once goes over a wider patch, as a heap would.
 					var dep_r := maxf(maxf(width * 0.3, 0.2), 1.4 * pow(cut_total, 1.0 / 3.0))
 					var ahead := edge + flat.normalized() * (r + dep_r + 0.1)
-					terrain.deposit(ahead, dep_r, cut_total, cut_mix)
-	if vel.y < -0.02:
-		_squash(xf, terrain, -vel.y * delta)
+					# All along the face that pushes it, not on one spot in
+					# the middle, where it would stand up in a spike.
+					var along := flat.normalized().cross(Vector3.UP)
+					var face := width * absf(along.dot(side)) + absf(along.dot(edge - xf.origin))
+					var spots := maxi(1, int(ceil(face / dep_r)))
+					for k in spots:
+						var off := (float(k) + 0.5) / spots - 0.5
+						terrain.deposit(ahead + along * off * face, dep_r, cut_total / spots, cut_mix)
+	_squash(xf, was, terrain, delta)
 	# Spill whatever the bucket can't hold at its current tilt, once it is
 	# out of the ground: while the edge is buried the ground around it keeps
 	# the load in (otherwise soil would pour out of an open bucket as fast
@@ -185,10 +194,12 @@ func rest_bearing(node: Node3D, terrain: DigTerrain) -> float:
 	return BEARING_PRESSURE * maxf(terrain.dig_strength_at(at), 0.35) * width * edge_local.length() * 0.7
 
 
-## Squashes loose soil out from under the back of the bucket as it is pushed
-## down by [param drop] metres, and packs what stays, so the bucket settles
-## into a heap and then rests on it.
-func _squash(xf: Transform3D, terrain: DigTerrain, drop: float) -> void:
+## Squashes loose soil out from under the back of the bucket where that has gone
+## down since it was at [param was], and packs what stays, so the bucket settles
+## into a heap and then rests on it. Each spot shifts only the soil it moved
+## through: a bucket curled deep in loose soil has metres of it on top, and
+## throwing all of that aside shot up in a spike.
+func _squash(xf: Transform3D, was: Transform3D, terrain: DigTerrain, delta: float) -> void:
 	if _shell.is_empty() or _lying(xf) <= 0.0:
 		return
 	var aside := xf.basis * _shell_forward
@@ -198,16 +209,19 @@ func _squash(xf: Transform3D, terrain: DigTerrain, drop: float) -> void:
 	aside = aside.normalized()
 	for x in _shell_across:
 		var deepest := 0.02
+		var drop := 0.0
 		var at := Vector3.ZERO
 		for k in range(x, _shell.size(), _shell_across):
 			var w := xf * _shell[k]
 			var d := terrain.get_height_at(w) - w.y
-			if d > deepest:
+			var down := (was * _shell[k]).y - w.y
+			if d > deepest and down > 0.02 * delta:
 				deepest = d
+				drop = down
 				at = w
-		if deepest > 0.02:
+		if drop > 0.0:
 			terrain.press(at, maxf(width * 0.25, edge_local.length() * 0.35), at.y, aside,
-					drop / PACK_DEPTH)
+					drop / PACK_DEPTH, 1.0, drop)
 
 
 ## How freely the bucket can move in world direction [param dir] (0..1),
