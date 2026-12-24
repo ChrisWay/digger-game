@@ -85,6 +85,8 @@ var _stabilisers: Array[Node3D] = []
 var _stab_extend := 0.0
 var _wheel_phase := 0.0
 
+const FOOT_DROP := 0.33    ## bottom of a stabiliser foot below its leg's pivot, m
+const FOOT_RADIUS := 0.21
 const LIFT_MIN := -30.0
 const LIFT_MAX := 45.0
 const TILT_MIN := -55.0
@@ -318,8 +320,11 @@ func _physics_process(delta: float) -> void:
 	_to_ground(clampf(delta * 10.0, 0.0, 1.0))
 	_drive(throttle, steer_in, free, delta)
 	_after_drive()
+	var was_extended := _stab_extend
 	_stab_extend = move_toward(_stab_extend, 1.0 if rear_mode else 0.0, delta * 1.5)
 	_apply_joints()
+	if _stab_extend == 1.0 and was_extended < 1.0:
+		_plant_feet()
 	_update_stability(delta)
 	loader_soil.update(_loader_bucket, _terrain, _particles, delta)
 	hoe_soil.update(_hoe_bucket, _terrain, _particles, delta)
@@ -384,17 +389,29 @@ func _pose_arm() -> void:
 func _apply_joints() -> void:
 	_pose_arm()
 	for s in _stabilisers:
-		# Extend until the foot pad (0.33 m below the leg's pivot) rests on
+		# Extend until the foot pad (FOOT_DROP below the leg's pivot) rests on
 		# the ground under it, never further than the rams reach.
 		var fully := 0.75 - (rear_wheel_radius + 0.35)
 		var down := fully
 		if _terrain and is_inside_tree():
 			var foot := s.global_position
 			var ground := to_local(Vector3(foot.x, _terrain.get_firm_height_at(foot), foot.z)).y
-			down = clampf(ground + 0.33, fully, 0.75)
+			down = clampf(ground + FOOT_DROP, fully, 0.75)
 		s.position.y = lerpf(0.75, down, _stab_extend)
 	_show_load(_loader_load, loader_soil)
 	_show_load(_hoe_load, hoe_soil)
+
+
+## The stabilisers have come down: with much of the machine's weight on them,
+## the feet sink into loose soil, shove some aside and pack the rest.
+func _plant_feet() -> void:
+	for s in _stabilisers:
+		var foot := s.global_transform * Vector3(0.0, -FOOT_DROP, 0.0)
+		if _terrain.get_height_at(foot) < foot.y - 0.02:
+			continue  # it doesn't reach the ground
+		_terrain.press(foot, FOOT_RADIUS, foot.y, global_basis.x)
+		_terrain.press(foot, FOOT_RADIUS, foot.y, global_basis.x, 1.0)
+	_apply_joints()
 
 
 func _show_load(mesh: MeshInstance3D, soil: BucketSoil) -> void:
@@ -575,6 +592,8 @@ func _build_backhoe() -> void:
 		Rig.block(leg, Vector3(0.14, 1.28, 0.12), Vector3(0.0, 0.36, 0.0), _mats.worn)
 		Rig.block(leg, Vector3(0.42, 0.05, 0.36), Vector3(0.0, -0.305, 0.0), _mats.worn)   # foot pad
 		Rig.block(leg, Vector3(0.2, 0.08, 0.17), Vector3(0.0, -0.25, 0.0), _mats.worn)
+		_solid(leg, Vector3(0.42, 0.13, 0.36), Vector3(0.0, -0.265, 0.0))
+		_solid(leg, Vector3(0.14, 1.28, 0.12), Vector3(0.0, 0.36, 0.0))
 		_stabilisers.append(leg)
 	# Kingpost the backhoe swings on.
 	for y: float in [0.78, 1.27]:

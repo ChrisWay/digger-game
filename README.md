@@ -4,9 +4,7 @@ A 3D game about driving diggers (mini digger, backhoe loader, big excavator)
 and reshaping realistic, deformable ground: dig holes and trenches, build piles
 of dirt and sand, and watch the material slump the way real spoil does.
 
-Built with **Godot 4** (GDScript). The project targets Godot 4.3 or newer and
-has been checked on 4.3 and 4.8; newer 4.x versions will offer to upgrade the project
-file when you open it.
+Built with **Godot 4.8 .NET**: GDScript, with C# for the heavy work on the ground.
 
 ## Status
 
@@ -109,15 +107,15 @@ git push origin v0.1.0
 
 The build is described in `.github/workflows/windows-build.yml` and uses the **Windows**
 preset in `export_presets.cfg`. When you move to a newer Godot, change
-`GODOT_VERSION` in the first and the `Godot.NET.Sdk` version in `DiggerGame.csproj`.
+`GODOT_VERSION` in the first and in `tests.yml`, and the `Godot.NET.Sdk` version in `DiggerGame.csproj`.
 
 ## Running from source
 
-1. Install Godot 4.3+ from https://godotengine.org/download. The standard build
-   works. The .NET build adds a faster settling solver and finer ground (see
-   "C# settling" below).
+1. Install the **.NET** build of Godot 4.8 from https://godotengine.org/download
+   (the standard build can't run the game's C#) and the
+   [.NET 10 SDK](https://dotnet.microsoft.com/download).
 2. Open Godot, choose **Import**, and pick this folder's `project.godot`.
-3. Press **F5** (Run Project).
+3. Press **F5** (Run Project). Godot builds the C# part first.
 
 ### Controls
 
@@ -272,25 +270,27 @@ are rebuilt. Chunks further from the camera are drawn at 1/2, 1/4 or 1/8 detail,
 with skirts hiding the seams. Each chunk has its own `HeightMapShape3D` for
 collision, so digging only updates a small shape.
 
-### C# settling (optional)
+### The C# part
 
-On a **.NET build of Godot**, settling runs in C# (`scripts/terrain/SettleCore.cs`,
-wrapped by `SettleSolver.cs`). Each frame `DigTerrain` cuts a window out of
-its arrays around the region that is still moving, the solver runs the passes,
-and the changed part is copied back. The algorithm and arithmetic are the same
-as the GDScript `_settle_step`, so the piles come out identical. It's far
-faster. `ChunkCore.cs` builds the chunk meshes the same way, in place of
-`_chunk_surface`. It can also run the terrain with **finer cells**: tick `fine_cells` on
-the `Terrain` node for 6.25 cm cells instead of 12.5 cm (four times the
-columns) for crisper piles, ruts and trench walls. It is off by default: digging,
-meshing and drawing four times the columns is still too heavy for a smooth
-frame rate. The starting landscape is also generated
-in C#. On the standard build none of this is loaded, and everything runs in
-GDScript at 12.5 cm.
+GDScript is too slow to go over every column of moving ground each frame, so those
+loops are in C#. `DigTerrain` keeps the ground in its arrays, and `SettleSolver.cs`
+is what it calls:
 
-To use it, open the project in Godot .NET 4.8 (with the .NET 10 SDK installed) and
-press Run. Godot builds `DiggerGame.csproj` the first time. To switch the finer
-cells off, untick **Fine Cells** on the `Terrain` node.
+- **Settling** (`SettleCore.cs`): each frame `DigTerrain` cuts a window out of its
+  arrays around the region that is still moving, the solver runs the passes, and
+  the columns that changed are copied back.
+- **Chunk meshes** (`ChunkCore.cs`), from the rows of ground each chunk needs.
+- **The starting landscape**, for all million columns.
+
+Digging and tipping are still GDScript. They and the settling both work on the
+layers of loose soil, so those few functions exist in both languages: change
+`_take_top`, `_put_on_top` and what they use in `dig_terrain.gd` together with
+the same ones in `SettleCore.cs`.
+
+Tick `fine_cells` on the `Terrain` node for 6.25 cm cells instead of 12.5 cm (four
+times the columns), which gives crisper piles, ruts and trench walls. It is off by
+default: digging, meshing and drawing four times the columns is still too heavy
+for a smooth frame rate.
 
 ### Around the site
 
@@ -312,7 +312,7 @@ timing overlay.
 
 Settling work is kept as separate regions (a pit here, a spoil heap over
 there) rather than one rectangle spanning everything between them, and the
-regions take turns. On .NET the C# solver hands back only the cells that
+regions take turns. The C# solver hands back only the cells that
 changed, and when one call costs more than its budget the next frames skip it
 and the call after covers their time too. When rain or drying changes the
 moisture, the worked area is re-checked a few rows per frame
@@ -529,34 +529,27 @@ is the machine you are driving and what it does to the ground:
 
 ## Tests
 
-Headless checks for the terrain (no soil made or lost, slopes, bulking, slide times), a
-full scripted dig cycle on the digger, and the jobs:
+There are headless checks for the ground (no soil made or lost, slopes, bulking, slide
+times), the machines, the jobs, the training levels, saved sites, water and sound.
+GitHub runs all of them on every pull request and every change to `main`
+(`.github/workflows/tests.yml`). To run them yourself (on Windows, in Git Bash):
 
 ```sh
-godot --headless --path . -s res://tests/test_terrain.gd
-godot --headless --path . -s res://tests/test_excavator.gd
-godot --headless --path . -s res://tests/test_jobs.gd
-godot --headless --path . -s res://tests/test_roller.gd
-godot --headless --path . -s res://tests/test_tipping.gd
-godot --headless --path . -s res://tests/test_native_bridge.gd
-godot --headless --path . -s res://tests/test_dig_resistance.gd
-godot --headless --path . -s res://tests/test_weight.gd
-godot --headless --path . -s res://tests/test_solids.gd
-godot --headless --path . -s res://tests/test_shove.gd
-godot --headless --fixed-fps 60 --path . -s res://tests/test_curl.gd
-godot --headless --fixed-fps 60 --path . -s res://tests/test_lessons.gd
-godot --headless --path . -s res://tests/test_menu.gd
-godot --headless --path . -s res://tests/test_water.gd
-godot --headless --path . -s res://tests/test_sites.gd
-godot --headless --path . -s res://tests/test_models.gd
-godot --headless --fixed-fps 60 --path . -s res://tests/test_marks.gd
-godot --headless --path . -s res://tests/test_chunk_mesh.gd
-godot --headless --path . -s res://tests/test_sound.gd
+tests/run_all.sh                          # everything, about 3 minutes
+tests/run_all.sh test_water test_sites    # just these
+godot --headless --path . -s res://tests/test_water.gd    # one, with all its output
 ```
 
-The C# solver has plain .NET tests (no Godot needed). They replay a scenario
-recorded with the GDScript solver and check the C# one matches it, on the
-whole grid and through moving windows:
+Set `GODOT` if Godot isn't called `godot` on your computer. The first lines of each
+test say what it checks, and how to run it alone.
+
+They need the C# part built first: open the project in Godot once, or run
+`godot --headless --path . --import` and `dotnet build DiggerGame.csproj`.
+
+The settling has plain .NET tests as well, which `run_all.sh` includes. The first command writes a plot of ground
+to a file, and the second settles it and checks that it comes to rest with every
+slope gentle enough, that no soil is lost, and that small moving windows
+give the same ground as the whole plot at once:
 
 ```sh
 godot --headless --path . -s res://tests/make_settle_fixture.gd -- /tmp/settle_fixture.bin
@@ -573,7 +566,7 @@ project.godot            Godot project settings
 scenes/main.tscn         Main scene: terrain, machines, camera, light, HUD
 scripts/main.gd          Active machine, camera modes, resets, starting levels, opening and saving sites
 scripts/input/           Input actions (keyboard + gamepad), autoloaded as Controls
-scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# settling solver (optional)
+scripts/terrain/         Deformable terrain, soil clumps in flight, dust, C# for settling and meshes
 scripts/vehicles/        Machine base, excavator, backhoe loader, roller, dump truck, bucket soil handling
 shaders/                 Ground, track marks, clods, dust and water
 scripts/camera/          Follow / cab / free camera

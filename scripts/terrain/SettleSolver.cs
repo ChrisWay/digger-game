@@ -3,12 +3,11 @@ using Godot;
 using DiggerGame;
 
 /// <summary>
-/// Native-speed settling for DigTerrain (dig_terrain.gd). It gets a window
-/// cut out of the terrain's arrays around the region that is still settling,
-/// runs several relaxation passes on it (SettleCore.cs) and hands it back.
-/// It also builds the ground's chunk meshes (ChunkCore.cs), for the same reason.
-/// Only used on a .NET build of Godot; the standard build runs the GDScript
-/// version of the same algorithm.
+/// The heavy loops of DigTerrain (dig_terrain.gd), which are too slow in GDScript.
+/// For settling it gets a window cut out of the terrain's arrays around the
+/// region that is still moving, runs several relaxation passes on it
+/// (SettleCore.cs) and hands back what changed. It also builds the ground's
+/// chunk meshes (ChunkCore.cs) and the starting landscape.
 /// </summary>
 public partial class SettleSolver : RefCounted
 {
@@ -43,14 +42,12 @@ public partial class SettleSolver : RefCounted
     }
 
     /// <summary>
-    /// The starting landscape: the same noise as DigTerrain.natural_height()
-    /// and its sand pockets, for every column. Returns [height, sandMask].
+    /// The starting landscape: the height of every column, the same sum as
+    /// DigTerrain.natural_height(), and which have a sand pocket. Returns [height, sandMask].
     /// </summary>
-    public Godot.Collections.Array Generate(int cells, float cellSize, int seed, float reliefHeight)
+    public Godot.Collections.Array Generate(int cells, float cellSize, FastNoiseLite noise, FastNoiseLite relief,
+        FastNoiseLite sandNoise, float reliefHeight)
     {
-        var noise = new FastNoiseLite { Seed = seed, Frequency = 0.04f, FractalOctaves = 4 };
-        var relief = new FastNoiseLite { Seed = seed + 3, Frequency = 0.008f, FractalOctaves = 2 };
-        var sandNoise = new FastNoiseLite { Seed = seed + 7, Frequency = 0.06f };
         int n = cells + 1;
         var height = new float[n * n];
         var sand = new byte[n * n];
@@ -73,9 +70,9 @@ public partial class SettleSolver : RefCounted
     /// Returns [active, dirty, passes, cells changed] and then, for each of height, loose,
     /// looseMat, compaction, tanCell, grass, layers and layerMat, the numbers that are
     /// different now as two arrays: where they go in the whole terrain's array,
-    /// and what they are. Writing them back is GDScript's job, one by one, and
-    /// that costs more than the settling itself, so it only gets what it needs. dt is the time each pass covers and clock
-    /// counts frames (see DigTerrain._settle_step).
+    /// and what they are. Writing them back is GDScript's job, one by one, so it
+    /// only gets what it needs. dt is the time each pass covers and clock
+    /// counts frames (see SettleCore.Run).
     /// </summary>
     public Godot.Collections.Array Run(Rect2I window, Rect2I active, int maxPasses, double dt, int clock,
         float[] height, float[] loose, float[] looseMat, float[] compaction, float[] tanCell, byte[] grass,
@@ -159,8 +156,8 @@ public partial class SettleSolver : RefCounted
     }
 
     /// <summary>
-    /// DigTerrain._chunk_surface() for the chunk whose first column is first,
-    /// from the rows of ground it cut out (see ChunkRows). Returns [vertices, normals, colours, uvs,
+    /// The mesh of the chunk whose first column is first, from the rows of
+    /// ground that DigTerrain._chunk_surface() cut out (see ChunkRows). Returns [vertices, normals, colours, uvs,
     /// spoil], and with textured also the colours and uvs of the grid as the
     /// bytes of an RGBA8 and an RG8 picture.
     /// </summary>

@@ -1,106 +1,29 @@
 extends SceneTree
-## Checks DigTerrain's side of the C# solver bridge (cutting windows out of
-## the arrays and copying the results back) on the standard build, using a
-## stand-in solver written in GDScript that obeys the same contract as
-## SettleSolver.cs. The C# maths itself is checked by tests/csharp.
+## Checks how DigTerrain hands ground to the C# solver and takes it back: settling
+## through the small windows it cuts out of its arrays has to give the same
+## ground as settling the whole site at once. The solver itself is
+## checked by tests/csharp.
 ## Run:  godot --headless --path . -s res://tests/test_native_bridge.gd
 
 const DigTerrainScript := preload("res://scripts/terrain/dig_terrain.gd")
 
 
-## Same interface as SettleSolver.cs; settles the window with the GDScript
-## algorithm on a scratch terrain.
-class MockSolver:
-	var scratch
-	var source
-	var calls := 0
-
-	func _init(template) -> void:
-		source = template
-		scratch = DigTerrainScript.new()
-		scratch.cells = template.cells
-		scratch.cell_size = template.cell_size
-		scratch.verts_per_side = template.verts_per_side
-		var n: int = template.verts_per_side
-		for a in ["height", "loose", "compaction", "orig", "_tan_cell"]:
-			var arr := PackedFloat32Array()
-			arr.resize(n * n)
-			scratch.set(a, arr)
-		scratch.loose_mat.resize(n * n * 4)
-		scratch.layers.resize(n * n)
-		scratch.layer_mat.resize(n * n * scratch.LAYERS * 4)
-		scratch.grass.resize(n * n)
-		scratch.sand_mask.resize(n * n)
-		scratch._slide_speed.resize(n * n)
-		scratch._slide_stamp.resize(n * n)
-		scratch._slide_stamp.fill(-1000)
-		scratch.moisture = template.moisture
-		scratch._update_repose()
-
-	func Configure(_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n) -> void:
-		pass
-
-	func Run(win: Rect2i, active: Rect2i, max_passes: int, dt: float, clock: int, h, l, m, c, t, g, o, s, ln,
-			lm) -> Array:
-		calls += 1
-		var per: int = scratch.LAYERS * 4
-		if lm.is_empty():
-			lm.resize(ln.size() * per)
-		# Same repose angles as the terrain (Configure's job in C#).
-		scratch._tan_loose = source._tan_loose.duplicate()
-		scratch._tan_solid = source._tan_solid.duplicate()
-		scratch._tan_solid_min = source._tan_solid_min
-		var n: int = scratch.verts_per_side
-		var w := win.size.x
-		for z in win.size.y:
-			for x in w:
-				var i := (win.position.y + z) * n + win.position.x + x
-				var k := z * w + x
-				scratch.height[i] = h[k]
-				scratch.loose[i] = l[k]
-				scratch.compaction[i] = c[k]
-				scratch._tan_cell[i] = t[k]
-				scratch.grass[i] = g[k]
-				scratch.orig[i] = o[k]
-				scratch.sand_mask[i] = s[k]
-				for q in 4:
-					scratch.loose_mat[i * 4 + q] = m[k * 4 + q]
-				scratch.layers[i] = ln[k]
-				for q in per:
-					scratch.layer_mat[i * per + q] = lm[k * per + q]
-		var edge: int = scratch.cells + 1
-		var x0: int = 0 if win.position.x == 0 else win.position.x + 1
-		var z0: int = 0 if win.position.y == 0 else win.position.y + 1
-		var x1: int = edge if win.end.x == edge else win.end.x - 1
-		var z1: int = edge if win.end.y == edge else win.end.y - 1
-		scratch._active = active
-		var passes := 0
-		while passes < max_passes and scratch._active.has_area():
-			var a: Rect2i = scratch._active
-			if a.position.x < x0 or a.position.y < z0 or a.end.x > x1 or a.end.y > z1:
-				break
-			scratch._slide_clock = clock
-			scratch._settle_step(dt, dt * max_passes)
-			passes += 1
-		# Like SettleSolver.cs: where each array changed, and what is there now.
-		var now := [[scratch.height, h, 1], [scratch.loose, l, 1], [scratch.loose_mat, m, 4], [scratch.compaction, c, 1],
-				[scratch._tan_cell, t, 1], [scratch.grass, g, 1], [scratch.layers, ln, 1], [scratch.layer_mat, lm, per]]
-		var out := [scratch._active, win, passes, w * win.size.y]
-		for a: Array in now:
-			var where := PackedInt32Array()
-			var what = a[0].slice(0, 0)
-			for z in win.size.y:
-				for x in w:
-					var i := (win.position.y + z) * n + win.position.x + x
-					var k := z * w + x
-					var count: int = scratch.layers[i] * 4 if a[2] == per else a[2]
-					for q in count:
-						if a[0][i * a[2] + q] != a[1][k * a[2] + q] or a[2] == per and q >= ln[k] * 4:
-							where.append(i * a[2] + q)
-							what.append(a[0][i * a[2] + q])
-			out.append(where)
-			out.append(what)
-		return out
+## Gives the solver its whole arrays instead of a window, and puts every number
+## that changed back itself.
+class WholeSite extends DigTerrain:
+	func _settle(max_passes: int, dt: float = 0.0) -> int:
+		var all := Rect2i(0, 0, verts_per_side, verts_per_side)
+		var r: Array = _solver.Run(all, _active, max_passes, dt, _slide_clock, height, loose, loose_mat, compaction,
+				_tan_cell, grass, orig, sand_mask, layers, layer_mat)
+		_active = r[0]
+		var into := ["height", "loose", "loose_mat", "compaction", "_tan_cell", "grass", "layers", "layer_mat"]
+		for a in into.size():
+			var now: Variant = get(into[a])
+			for k in r[4 + a * 2].size():
+				now[r[4 + a * 2][k]] = r[5 + a * 2][k]
+			set(into[a], now)
+		_mark_dirty(r[1])
+		return r[2]
 
 
 var _ran := false
@@ -126,11 +49,13 @@ func _scenario(t) -> void:
 	t.deposit(Vector3(-1.8, 0, -2.1), 0.4, 0.2, Soil.pure(Soil.GRAVEL))
 
 
-func _make() -> Node:
-	var t = DigTerrainScript.new()
+func _add(t) -> Node:
 	t.cells = 64
 	t.chunk_cells = 16
+	# No time limit, so both do the same passes however busy the computer is.
+	t.settle_budget_ms = 1000.0
 	root.add_child(t)
+	_scenario(t)
 	return t
 
 
@@ -139,40 +64,36 @@ func _process(_d: float) -> bool:
 		return true
 	_ran = true
 	print("C# bridge: windows in, results back")
-	var ref_t = _make()
-	# Settled by the GDScript version, on a .NET build too.
-	ref_t._solver = null
-	ref_t._slide_speed.resize(ref_t.height.size())
-	ref_t._slide_stamp.resize(ref_t.height.size())
-	ref_t._slide_stamp.fill(-1000)
-	_scenario(ref_t)
-	var t = _make()
-	# No time limits, so both do the same passes however busy the computer is.
-	ref_t.settle_budget_ms = 1000.0
-	t.settle_budget_ms = 1000.0
-	var mock := MockSolver.new(t)
-	t._solver = mock
-	_scenario(t)
+	var whole = _add(WholeSite.new())
+	var t = _add(DigTerrainScript.new())
 	var v0: float = t.soil_volume()
+	var before: PackedFloat32Array = t.height.duplicate()
 	# A few frames through the per-frame path, then the rest in one go.
 	for k in 5:
-		ref_t._physics_process(0.016)
+		whole._physics_process(0.016)
 		t._physics_process(0.016)
-	ref_t.settle_fully()
+	_check(t.is_settling(), "still sliding after 5 frames")
+	whole.settle_fully()
 	t.settle_fully()
-	_check(mock.calls >= 2, "settled through the bridge (%d solver calls)" % mock.calls)
-	var worst := 0.0
-	for i in t.height.size():
-		worst = maxf(worst, absf(t.height[i] - ref_t.height[i]))
-		worst = maxf(worst, absf(t.loose[i] - ref_t.loose[i]))
-	_check(worst < 1e-6, "same ground as settling directly (max difference %.7f m)" % worst)
+	var moved := 0
+	for i in before.size():
+		moved += 1 if absf(t.height[i] - before[i]) > 0.01 else 0
+	_check(moved > 500, "the ground moved (%d columns)" % moved)
+	for a: String in ["height", "loose", "loose_mat", "compaction", "_tan_cell"]:
+		var worst := 0.0
+		var x: PackedFloat32Array = t.get(a)
+		var y: PackedFloat32Array = whole.get(a)
+		for i in x.size():
+			worst = maxf(worst, absf(x[i] - y[i]))
+		_check(worst < 1e-6, "same %s as settling the whole site at once (max difference %.7f)" % [a, worst])
+	_check(t.grass == whole.grass, "and the same grass")
 	var layered := 0
 	var differ := 0
 	for i in t.height.size():
 		layered += 1 if t.layers[i] > 0 else 0
 		var a: int = i * t.LAYERS * 4
 		var b: int = a + t.layers[i] * 4
-		if t.layers[i] != ref_t.layers[i] or t.layer_mat.slice(a, b) != ref_t.layer_mat.slice(a, b):
+		if t.layers[i] != whole.layers[i] or t.layer_mat.slice(a, b) != whole.layer_mat.slice(a, b):
 			differ += 1
 	_check(layered > 50 and differ == 0, "and the same layers (%d of %d columns differ)" % [differ, layered])
 	_check(absf(t.soil_volume() - v0) < 1e-4, "no soil lost or gained")

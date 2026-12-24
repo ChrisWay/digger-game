@@ -24,6 +24,9 @@ extends Node3D
 ## - All operations conserve the amount of soil per material (measured as the
 ##   room it takes up undisturbed, see [method soil_volume]).
 ##
+## The heavy loops are in C# (SettleSolver.cs): settling, building the chunks'
+## meshes and the starting landscape. So the game needs a .NET build of Godot.
+##
 ## Rendering is split into chunks so only the touched part of the mesh is
 ## rebuilt. Chunks far from the camera are drawn at lower detail (with skirts
 ## hiding the seams). Each chunk has its own HeightMapShape3D for collision.
@@ -91,9 +94,8 @@ signal soil_slid(pos: Vector3, drop: float, material: int)
 @export var noise_seed: int = 1337
 ## Gentle large-scale relief across the site (m); the small bumps are 1.2 m.
 @export var relief_height: float = 2.0
-## On a .NET build of Godot (where the C# settling solver runs), use cells
-## half the size: four times the columns for finer piles and trench walls.
-## Ignored on the standard build.
+## Use cells half the size: four times the columns for finer piles and trench
+## walls. Too heavy for a smooth frame rate so far.
 @export var fine_cells: bool = false
 ## Time per physics frame settling may use (ms). When the moving soil needs
 ## more, it is worked out in fewer, coarser passes.
@@ -168,26 +170,20 @@ var _clod_material: ShaderMaterial
 var _lod_timer := 0.0
 var _noise: FastNoiseLite
 var _relief: FastNoiseLite
-## How fast the loose material in each column is sliding (m/s), and the frame
-## it last moved. The C# solver keeps its own.
-var _slide_speed := PackedFloat32Array()
-var _slide_stamp := PackedInt32Array()
-var _slide_clock := 0
+var _slide_clock := 0  ## frames settled, for the solver to tell what is still sliding
 var _cell_us := 0.4  ## smoothed time one settling pass takes per cell
 var _settle_rest := 0     ## frames to go without settling
 var _settle_owed := 0.0   ## time since the last settling (s)
 var _settle_turns := 1    ## regions that got a turn then
-## C# settling solver (SettleSolver.cs) when running on a .NET build, else null.
-var _solver: Object = null
-## The same, for building the chunks' meshes.
-var _mesher: Object = null
+## Settles the ground and builds the chunks' meshes (SettleSolver.cs).
+var _solver: Object
 ## Smoothed timings for the F3 overlay.
 var stats_settle_ms := 0.0
 var stats_mesh_ms := 0.0
 var stats_passes := 0
 var stats_chunks := 0
 var stats_wait := 0  ## frames the oldest waiting chunk has been queued
-var stats_cells_copied := 0  ## cells copied back from the C# solver last call
+var stats_cells_copied := 0  ## cells the last settling call changed
 var stats_moisture_ms := 0.0
 var _chunk_us := 0.0  ## smoothed time to rebuild one chunk
 var _pending := {}  ## chunk index -> frame it was first marked dirty
@@ -220,12 +216,11 @@ func _ready() -> void:
 	assert(cells % chunk_cells == 0, "chunk_cells must divide cells")
 	assert(chunk_cells % 8 == 0, "chunk_cells must be a multiple of 8 (detail levels)")
 	_solver = _make_solver()
-	print("Ground settling: %s" % ("C#" if _solver else "GDScript"))
-	if _solver:
-		_solver.ConfigureLook(PackedColorArray(Soil.COLOR_LOOSE), PackedColorArray(Soil.COLOR_SOLID),
-				PackedFloat32Array(Soil.LUMPS), COVER_DEPTH)
-		_mesher = _solver
-	if _solver and fine_cells:
+	if _solver == null:
+		return
+	_solver.ConfigureLook(PackedColorArray(Soil.COLOR_LOOSE), PackedColorArray(Soil.COLOR_SOLID),
+			PackedFloat32Array(Soil.LUMPS), COVER_DEPTH)
+	if fine_cells:
 		cells *= 2
 		cell_size *= 0.5
 	verts_per_side = cells + 1
@@ -243,21 +238,25 @@ func _update_repose() -> void:
 		_tan_loose[m] = tan(deg_to_rad(Soil.loose_repose(m, moisture) * repose_scale))
 		_tan_solid[m] = tan(deg_to_rad(Soil.solid_repose(m, moisture)))
 		_tan_solid_min = minf(_tan_solid_min, _tan_solid[m])
-	if _solver:
-		_solver.Configure(PackedFloat32Array(_tan_loose), PackedFloat32Array(_tan_solid), compacted_strength,
-				floor_height, settle_epsilon, cell_size, topsoil_depth, gravel_depth, sand_top, sand_bottom, cells,
-				PackedFloat32Array(Soil.SWELL),
-				PackedFloat32Array([slide_accel, slide_start, slide_max, slide_layer]), SLIDE_REST_FRAMES)
+	_solver.Configure(PackedFloat32Array(_tan_loose), PackedFloat32Array(_tan_solid), compacted_strength,
+			floor_height, settle_epsilon, cell_size, topsoil_depth, gravel_depth, sand_top, sand_bottom, cells,
+			PackedFloat32Array(Soil.SWELL),
+			PackedFloat32Array([slide_accel, slide_start, slide_max, slide_layer]), SLIDE_REST_FRAMES)
 
 
-## Loads the C# settling solver if this is a .NET build of Godot.
+## Loads the C# part. Without it there is no ground to play on, so the game says
+## why and stops.
 func _make_solver() -> Object:
-	if not ClassDB.class_exists("CSharpScript"):
-		return null
-	var script = load("res://scripts/terrain/SettleSolver.cs")
-	if script == null or not script.can_instantiate():
-		return null
-	return script.new()
+	var why := "This game needs the .NET build of Godot."
+	if ClassDB.class_exists("CSharpScript"):
+		var script = load("res://scripts/terrain/SettleSolver.cs")
+		if script and script.can_instantiate():
+			return script.new()
+		why = "The C# part of the game isn't built. In the Godot editor choose Build Project (Alt+B), then run it again."
+	push_error(why)
+	OS.alert(why, "Digger Game can't start")
+	get_tree().quit(1)
+	return null
 
 
 ## The gentlest slope anything can stand at right now (loose, compacted or
@@ -267,11 +266,6 @@ func _tan_floor() -> float:
 	for v in _tan_loose:
 		t = minf(t, v)
 	return t
-
-
-## True when settling runs in C# (see SettleSolver.cs).
-func uses_native_solver() -> bool:
-	return _solver != null
 
 
 ## Native (undisturbed) material at height [param y] (terrain-local) in
@@ -707,8 +701,9 @@ func deposit(world_pos: Vector3, radius: float, volume: float, mix: Array[float]
 	return volume
 
 
-# Layers of loose material. SettleCore.cs has the same functions; keep the two
-# in step. Amounts are thicknesses in the ground, by material.
+# Layers of loose material, for digging and tipping. Settling has the same
+# functions in SettleCore.cs; keep the two in step. Amounts are thicknesses in
+# the ground, by material.
 
 ## Takes the top [param t] metres of the loose material in column [param i] out
 ## of [member loose_mat] and [member layer_mat], and adds what it was to
@@ -790,27 +785,6 @@ func _put_on_top(i: int, add: Array[float]) -> void:
 		# It may have become the same as the layer below.
 		if thin and _differ(top, layer_mix(i, n - 1)) < LAYER_SAME:
 			_mix_layers(i, n)
-
-
-## Puts [param amount] of [param material] under the loose material in column
-## [param i], where native ground has broken up.
-func _put_below(i: int, material: int, amount: float) -> void:
-	if loose[i] <= 1e-6:
-		layers[i] = 0
-	else:
-		var low := layer_mix(i, 0)
-		var total := low[0] + low[1] + low[2] + low[3]
-		if total >= LAYER_THIN and 1.0 - low[material] / total >= LAYER_SAME:
-			if layers[i] == LAYERS:
-				_mix_closest(i)
-				low = layer_mix(i, 0)
-			var b := i * LAYERS * 4
-			for q in range(layers[i] * 4 - 1, -1, -1):
-				layer_mat[b + q + 4] = layer_mat[b + q]
-			for m in Soil.COUNT:
-				layer_mat[b + m] = low[m]
-			layers[i] += 1
-	loose_mat[i * 4 + material] += amount
 
 
 ## How different two mixes are: 0 the same, 1 nothing in common.
@@ -906,11 +880,7 @@ func settle_fully(max_iterations: int = 10000) -> int:
 	_moisture_sweep(-1.0)
 	var n := 0
 	while _active.has_area() and n < max_iterations:
-		if _solver:
-			n += maxi(_settle_native(mini(64, max_iterations - n)), 1)
-		else:
-			_settle_step()
-			n += 1
+		n += maxi(_settle(mini(64, max_iterations - n)), 1)
 		_next_region()
 	_flush_dirty()
 	return n
@@ -1016,8 +986,6 @@ func _set_ground(g: Dictionary) -> void:
 	_tan_cell = g.tan.duplicate()
 	orig = g.orig.duplicate()
 	sand_mask = g.sand_mask.duplicate()
-	if not _solver:
-		_slide_stamp.fill(-SLIDE_REST_FRAMES - 1)
 	_active = Rect2i()
 	_regions.clear()
 	_disturbed = g.disturbed
@@ -1185,9 +1153,9 @@ func _settle_frame(delta: float, t0: int) -> int:
 	var budget := settle_budget_ms * 1000.0
 	# Handing a region to C# and back costs as much as two passes over it, so it
 	# isn't worth doing for a single one.
-	var fixed := 2.0 if _solver else 0.0
+	var fixed := 2.0
 	var fit := budget / maxf(settling_cells() * _cell_us, 1.0) - fixed
-	var want := clampi(int(fit), mini(2 if _solver else 1, settle_iterations_per_frame), settle_iterations_per_frame)
+	var want := clampi(int(fit), mini(2, settle_iterations_per_frame), settle_iterations_per_frame)
 	var turns := _regions.size() + 1
 	# When there wasn't time for every region, they take turns.
 	var span := minf(_settle_owed * maxf(float(turns) / _settle_turns, 1.0), delta * 4.0)
@@ -1197,13 +1165,7 @@ func _settle_frame(delta: float, t0: int) -> int:
 	for k in turns:
 		var area := _active.get_area()
 		var tp := Time.get_ticks_usec()
-		var did := 0
-		if _solver:
-			did = _settle_native(want, span / want)
-		else:
-			while did < want and _active.has_area():
-				_settle_step(span / want, span)
-				did += 1
+		var did := _settle(want, span / want)
 		if did > 0:
 			_cell_us = lerpf(_cell_us, (Time.get_ticks_usec() - tp) / (area * (did + fixed)), 0.1)
 		passes += did
@@ -1231,152 +1193,12 @@ func _process(delta: float) -> void:
 		_update_lods()
 
 
-## One relaxation pass over the active region. Each pair of neighbouring
-## columns (4-way plus diagonals) is checked once; any slope steeper than the
-## allowed angle moves half the excess downhill, which conserves volume and
-## converges without oscillating. The allowed angle comes from whatever is
-## on the high side: its loose mix, or the native material in its face.
-##
-## With a [param dt] (the time this pass covers, seconds) soil can't move
-## further than its sliding speed allows, and it speeds up for
-## [param accel_dt] seconds the first time it moves each frame. Without one it
-## moves at once, which gets to rest in the fewest passes.
-func _settle_step(dt: float = 0.0, accel_dt: float = 0.0) -> void:
-	var rect := _active
-	var n := verts_per_side
-	var d_axis := cell_size
-	var d_diag := cell_size * sqrt(2.0)
-	var minx := cells + 1
-	var minz := cells + 1
-	var maxx := -1
-	var maxz := -1
-	# Forward neighbour offsets: (+x), (+z), (+x+z), (-x+z), as index steps.
-	var dx := PackedInt32Array([1, 0, 1, -1])
-	var dz := PackedInt32Array([0, 1, 1, 1])
-	var step := PackedInt32Array([1, n, n + 1, n - 1])
-	var dists := PackedFloat32Array([d_axis, d_axis, d_diag, d_diag])
-	# Below this slope nothing can move (no repose angle is gentler), so
-	# pairs at rest, by far the most common, are skipped after one compare.
-	var t_min := _tan_floor()
-	var quiet := PackedFloat32Array([t_min * d_axis, t_min * d_axis, t_min * d_diag, t_min * d_diag])
-	# Thickness that can leave a column per pass, per m/s of sliding speed.
-	var flux := slide_layer / cell_size * dt
-	var clock := _slide_clock
-	var limit := INF
-	var sliding := Soil.empty()
-	for z in range(rect.position.y, rect.end.y):
-		var last_row := z >= cells
-		for x in range(rect.position.x, rect.end.x):
-			var a := z * n + x
-			var ha := height[a]
-			for k in 4:
-				var bx := x + dx[k]
-				if bx < 0 or bx > cells or (last_row and k > 0):
-					continue
-				var b := a + step[k]
-				var diff := ha - height[b]
-				if absf(diff) <= quiet[k]:
-					continue
-				var bz := z + dz[k]
-				var dist := dists[k]
-				var hi := a
-				var lo := b
-				if diff < 0.0:
-					hi = b
-					lo = a
-					diff = -diff
-				# Material on the move picks up speed; it starts from rest again
-				# once it has stood still for a while.
-				var speed := 0.0
-				if dt > 0.0:
-					var stamp := _slide_stamp[hi]
-					speed = _slide_speed[hi] if clock - stamp <= SLIDE_REST_FRAMES else slide_start
-					if stamp != clock:
-						speed = minf(speed + slide_accel * accel_dt, slide_max)
-					limit = speed * flux
-				var moved := 0.0
-				# Over-steep native ground breaks off and becomes loose. Only the
-				# exposed native face counts: a loose pile sitting on top of
-				# flat ground doesn't make the ground under it collapse.
-				var solid_top := height[hi] - loose[hi]
-				var face := solid_top - height[lo]
-				if face > _tan_solid_min * dist:
-					var mat := material_at(hi, solid_top - 0.01)
-					var lim_s := _tan_solid[mat] * dist
-					if face > lim_s:
-						var c := minf((face - lim_s) * 0.5, maxf(solid_top - floor_height, 0.0))
-						if c > settle_epsilon:
-							moved = c
-							# It bulks up as it breaks, so no faster than it can slide.
-							var gain := Soil.SWELL[mat]
-							c = minf(c, limit / (1.0 + gain))
-							if compaction[hi] > 0.0:
-								var room := _spare_room(hi)
-								compaction[hi] *= room / (room + c * gain)
-							_put_below(hi, mat, c)
-							loose[hi] += c * (1.0 + gain)
-							height[hi] += c * gain
-							grass[hi] = 0
-							_update_cell_tan(hi)
-							diff = height[hi] - height[lo]
-				# Loose material slides down to its angle of repose.
-				var lim_l := _tan_cell[hi] * dist
-				if diff > lim_l and loose[hi] > 0.0:
-					var m := minf((diff - lim_l) * 0.5, loose[hi])
-					if m > 0.0:
-						moved = maxf(moved, m)
-						m = minf(m, limit)
-						var layered := layers[hi] > 0
-						sliding.fill(0.0)
-						_take_top(hi, m, sliding)
-						# Whatever packing it had is lost on the way down.
-						var gain := 0.0
-						var room := 0.0
-						var spare := 0.0
-						for q in Soil.COUNT:
-							var mv := sliding[q]
-							var sw := Soil.SWELL[q]
-							room += loose_mat[lo * 4 + q] * sw
-							spare += mv * sw
-							gain += mv * (1.0 + sw)
-						_put_on_top(lo, sliding)
-						if compaction[lo] > 0.0:
-							compaction[lo] *= room / (room + spare)
-						height[hi] -= m
-						loose[hi] -= m
-						if layered:  # something else may be on top now
-							_update_cell_tan(hi)
-						height[lo] += gain
-						loose[lo] += gain
-						grass[lo] = 0
-						_update_cell_tan(lo)
-						if dt > 0.0:
-							# What it lands on is carried along.
-							if clock - _slide_stamp[lo] > SLIDE_REST_FRAMES or _slide_speed[lo] < speed:
-								_slide_speed[lo] = speed
-								_slide_stamp[lo] = clock
-				if moved > 0.0 and dt > 0.0:
-					_slide_speed[hi] = speed
-					_slide_stamp[hi] = clock
-				if moved > settle_epsilon:
-					minx = mini(minx, mini(x, bx))
-					maxx = maxi(maxx, maxi(x, bx))
-					minz = mini(minz, z)
-					maxz = maxi(maxz, bz)
-				ha = height[a]
-	if maxx < 0:
-		_active = Rect2i()
-		return
-	var changed := Rect2i(minx, minz, maxx - minx + 1, maxz - minz + 1)
-	_mark_dirty(changed)
-	_active = _clip(changed.grow(1))
-
-
 ## Runs up to [param max_passes] settling passes in C#: cuts a window of the
 ## arrays around the active region, lets the solver work on it, and copies
 ## back the part that changed. Returns the passes done. [param dt] is the time
-## each pass covers (see [method _settle_step]).
-func _settle_native(max_passes: int, dt: float = 0.0) -> int:
+## each pass covers; with 0 soil moves at once, which gets to rest in the
+## fewest passes. SettleCore.cs explains the passes.
+func _settle(max_passes: int, dt: float = 0.0) -> int:
 	# The moving region can grow by two cells a pass. A window any bigger than
 	# that is only more to copy.
 	var win := _clip(_active.grow(mini(max_passes * 2 + 1, 24)))
@@ -1499,7 +1321,7 @@ func _moisture_sweep(budget_ms: float) -> void:
 ## Columns in row [param z] (between [param x0] and [param x1]) that are
 ## steeper than their slope limits allow against any forward neighbour, as
 ## one-row rects (runs closer than 16 cells are joined). Same tests as
-## [method _settle_step].
+## settling (SettleCore.cs).
 func _unstable_in_row(z: int, x0: int, x1: int) -> Array[Rect2i]:
 	var out: Array[Rect2i] = []
 	var n := verts_per_side
@@ -1596,37 +1418,21 @@ func _generate_initial() -> void:
 	orig.resize(n * n)
 	sand_mask.resize(n * n)
 	_tan_cell.resize(n * n)
-	if not _solver:
-		_slide_speed.resize(n * n)
-		_slide_stamp.resize(n * n)
-		_slide_stamp.fill(-SLIDE_REST_FRAMES - 1)
 	if _tan_loose.is_empty():
 		_update_repose()
 	loose.fill(0.0)
 	grass.fill(1)
 	_tan_cell.fill(_tan_loose[Soil.TOPSOIL])
-	if _solver:
-		var r: Array = _solver.Generate(cells, cell_size, noise_seed, relief_height)
-		height = r[0]
-		sand_mask = r[1]
-		orig = height.duplicate()
-		return
 	_make_noise()
 	var sand_noise := FastNoiseLite.new()
 	sand_noise.seed = noise_seed + 7
 	sand_noise.frequency = 0.06
-	for z in n:
-		for x in n:
-			var i := z * n + x
-			var wx := (x - cells * 0.5) * cell_size
-			var wz := (z - cells * 0.5) * cell_size
-			height[i] = natural_height(wx, wz)
-			sand_mask[i] = 1 if sand_noise.get_noise_2d(wx, wz) > 0.15 else 0
+	var r: Array = _solver.Generate(cells, cell_size, _noise, _relief, sand_noise, relief_height)
+	height = r[0]
+	sand_mask = r[1]
 	orig = height.duplicate()
 
 
-## Keep in step with SettleSolver.Generate() (C#), which builds the same
-## landscape faster on .NET builds.
 func _make_noise() -> void:
 	if _noise:
 		return
@@ -1641,7 +1447,8 @@ func _make_noise() -> void:
 
 
 ## The undisturbed landscape at terrain-local (x, z). Also used by the
-## scenery around the site so the two meet seamlessly.
+## scenery around the site so the two meet seamlessly. SettleSolver.Generate()
+## (C#) uses the same sum for the site itself: keep the two in step.
 func natural_height(x: float, z: float) -> float:
 	_make_noise()
 	return _noise.get_noise_2d(x, z) * 1.2 + _relief.get_noise_2d(x, z) * relief_height
@@ -1824,7 +1631,7 @@ func _build_chunk(cx: int, cz: int) -> void:
 	var c := cz * (cells / chunk_cells) + cx
 	var step: int = LOD_STEPS[_chunk_lod[c]]
 	var near := _chunk_lod[c] == 0 and _soil_tex != null
-	var made := _chunk_surface_native(cx, cz, step, near) if _mesher else _chunk_surface(cx, cz, step, near)
+	var made := _chunk_surface(cx, cz, step, near)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = made[0]
@@ -1848,115 +1655,12 @@ func _build_chunk(cx: int, cz: int) -> void:
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-## The vertices of a chunk with one every [param step] cells. Returns
+## The vertices of a chunk with one every [param step] cells, from ChunkCore.cs. Returns
 ## [positions, normals, colours, uvs, whether there is spoil in it], and with
 ## [param textured] also the colours and uvs of the grid (without the skirt) as
-## the bytes of an RGBA8 and an RG8 picture. On a .NET build ChunkCore.cs does
-## this instead: keep the two in step.
+## the bytes of an RGBA8 and an RG8 picture. This cuts out the rows of ground the
+## chunk needs, which are its own and one on either side for the normals.
 func _chunk_surface(cx: int, cz: int, step: int, textured: bool) -> Array:
-	var cv := chunk_cells / step + 1
-	var count := cv * cv + 4 * cv
-	var verts := PackedVector3Array()
-	var normals := PackedVector3Array()
-	# Soil colour (with how much grass covers it in alpha), and how lumpy and
-	# how loose that soil is: see terrain.gdshader.
-	var colors := PackedColorArray()
-	var texture := PackedVector2Array()
-	verts.resize(count)
-	normals.resize(count)
-	colors.resize(count)
-	texture.resize(count)
-	var n := verts_per_side
-	var half := cells * 0.5
-	var lawn := Soil.COLOR_SOLID[Soil.TOPSOIL]
-	lawn.a = 1.0
-	var spoil := false
-	var k := 0
-	for lz in cv:
-		var z := cz * chunk_cells + lz * step
-		for lx in cv:
-			var x := cx * chunk_cells + lx * step
-			var i := z * n + x
-			var h := height[i]
-			verts[k] = Vector3((x - half) * cell_size, h, (z - half) * cell_size)
-			var hl := height[z * n + maxi(x - step, 0)]
-			var hr := height[z * n + mini(x + step, cells)]
-			var hd := height[maxi(z - step, 0) * n + x]
-			var hu := height[mini(z + step, cells) * n + x]
-			var nrm := Vector3(hl - hr, 2.0 * cell_size * step, hd - hu).normalized()
-			normals[k] = nrm
-			var col: Color
-			if grass[i] == 1 and nrm.y > 0.8:
-				col = lawn
-			else:
-				# Exposed native layer, covered by whatever loose mix is on top.
-				var native := material_at(i, h - loose[i] - 0.01)
-				col = Soil.COLOR_SOLID[native]
-				var lump := Soil.LUMPS[native]
-				var free := 0.0
-				var l := loose[i]
-				if l > 1e-4:
-					# From the lowest layer that shows up to the one on top.
-					var first := layers[i]
-					var hidden := first > 0
-					while hidden and first > 0:
-						var b := (i * LAYERS + first - 1) * 4
-						hidden = layer_mat[b] + layer_mat[b + 1] + layer_mat[b + 2] + layer_mat[b + 3] < COVER_DEPTH
-						if hidden:
-							first -= 1
-					for j in range(first, layers[i] + 1):
-						var lc := Color(0, 0, 0)
-						var lt := 0.0
-						var lump_sum := 0.0
-						var at := i * 4
-						var mats := loose_mat
-						if j > 0:
-							at = (i * LAYERS + j - 1) * 4
-							mats = layer_mat
-						elif layers[i] > 0:
-							at = 0
-							mats = PackedFloat32Array(layer_mix(i, 0))
-						for m in Soil.COUNT:
-							var q := mats[at + m]
-							if q > 0.0:  # mostly there is only one or two
-								lc += Soil.COLOR_LOOSE[m] * q
-								lt += q
-								lump_sum += Soil.LUMPS[m] * q
-						lc /= maxf(lt, 1e-9)
-						lc = lc.darkened(compaction[i] * 0.18)
-						var over := clampf(lt / COVER_DEPTH, 0.0, 1.0)
-						col = col.lerp(lc, over)
-						lump = lerpf(lump, lump_sum / maxf(lt, 1e-9), over)
-					free = clampf(l / 0.06, 0.0, 1.0) * (1.0 - compaction[i])
-					spoil = true
-				col.a = 0.0
-				texture[k] = Vector2(lump, free)
-			colors[k] = col
-			k += 1
-	# Skirt vertices: copies of the edge vertices, dropped down.
-	var drop := Vector3(0.0, 0.3 + step * cell_size * 2.0, 0.0)
-	for side in 4:
-		for e in cv:
-			var src := _edge_vertex(side, e, cv)
-			verts[k] = verts[src] - drop
-			normals[k] = normals[src]
-			colors[k] = colors[src]
-			texture[k] = texture[src]
-			k += 1
-	var made := [verts, normals, colors, texture, spoil]
-	if textured:
-		var soil := Image.create_from_data(cv, cv, false, Image.FORMAT_RGBAF, colors.slice(0, cv * cv).to_byte_array())
-		soil.convert(Image.FORMAT_RGBA8)
-		var lumps := Image.create_from_data(cv, cv, false, Image.FORMAT_RGF, texture.slice(0, cv * cv).to_byte_array())
-		lumps.convert(Image.FORMAT_RG8)
-		made.append(soil.get_data())
-		made.append(lumps.get_data())
-	return made
-
-
-## [method _chunk_surface] in C#: cuts out the rows of ground the chunk needs,
-## which are its own and one on either side for the normals.
-func _chunk_surface_native(cx: int, cz: int, step: int, textured: bool) -> Array:
 	var cv := chunk_cells / step + 1
 	var n := verts_per_side
 	var x0 := maxi(cx * chunk_cells - step, 0)
@@ -1985,7 +1689,7 @@ func _chunk_surface_native(cx: int, cz: int, step: int, textured: bool) -> Array
 		for lz in range(-1, cv + 1):
 			var a := (clampi(cz * chunk_cells + lz * step, 0, cells) * n + x0) * LAYERS * 4
 			y_w.append_array(layer_mat.slice(a, a + w * LAYERS * 4))
-	return _mesher.Chunk(Vector2i(cx, cz) * chunk_cells, cv, step, x0, w, textured, h_w, l_w, m_w, c_w, g_w, o_w,
+	return _solver.Chunk(Vector2i(cx, cz) * chunk_cells, cv, step, x0, w, textured, h_w, l_w, m_w, c_w, g_w, o_w,
 			s_w, n_w, y_w)
 
 

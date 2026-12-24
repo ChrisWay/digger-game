@@ -1,7 +1,7 @@
 extends SceneTree
-## Headless check that ChunkCore.cs builds the same ground as DigTerrain does in
-## GDScript. There is only something to compare on a .NET build of Godot; on the
-## standard build it passes without checking anything.
+## Headless check of the chunk meshes ChunkCore.cs builds: that they lie on the
+## ground at every level of detail, face the right way, hang a skirt all round,
+## and show the soil that is on top.
 ## Run:  godot --headless --path . -s res://tests/test_chunk_mesh.gd
 
 const DigTerrainScript := preload("res://scripts/terrain/dig_terrain.gd")
@@ -16,72 +16,121 @@ func _check(cond: bool, msg: String) -> void:
 		_failures += 1
 
 
-## Largest difference between two packed arrays of the same type.
-func _worst(a: Variant, b: Variant) -> float:
-	if a.size() != b.size():
-		return INF
-	var fa: PackedFloat32Array = a.to_byte_array().to_float32_array()
-	var fb: PackedFloat32Array = b.to_byte_array().to_float32_array()
-	var worst := 0.0
-	for k in fa.size():
-		worst = maxf(worst, absf(fa[k] - fb[k]))
-	return worst
-
-
 func _process(_d: float) -> bool:
 	if _ran:
 		return true
 	_ran = true
-	print("chunk meshes: C# vs GDScript")
+	print("chunk meshes")
 	var t = DigTerrainScript.new()
 	t.cells = 64
 	t.chunk_cells = 16
 	root.add_child(t)
-	if not t.uses_native_solver():
-		print("  not a .NET build: nothing to compare")
-	else:
-		_compare(t)
+	_dig_and_tip(t)
+	for step: int in t.LOD_STEPS:
+		_check_shape(t, step)
+	_check_soil(t)
 	if _failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if _failures > 0 else 0)
 	return true
 
 
-func _compare(t) -> void:
-	# A pit through the strata, heaps on top of each other (more layers than
-	# there is room for, and thin ones), rolled fill, and grass on a steep face.
+## A pit through the strata, heaps on top of each other, and grass on a steep face.
+func _dig_and_tip(t) -> void:
 	var mix: Array[float] = []
 	t.dig(Vector3(-2.0, 0, -2.0), 1.6, 3.0, INF, mix)
 	for m: int in [Soil.SAND, Soil.CLAY, Soil.TOPSOIL, Soil.GRAVEL, Soil.CLAY]:
 		t.deposit(Vector3(1.5, 0, 1.0), 1.2, 0.5, Soil.pure(m))
-	t.deposit(Vector3(1.5, 0, 1.0), 2.0, 0.1, Soil.pure(Soil.SAND))
 	t.deposit(Vector3(3.9, 0, -3.9), 0.8, 0.6, [1.0, 2.0, 0.0, 1.0] as Array[float])
 	t.settle_fully()
-	for z in range(36, 44):
-		for x in range(40, 48):
-			if t.loose[t._idx(x, z)] > 0.0:
-				t._compact(t._idx(x, z), 0.7)
 	for z in range(50, 60):
 		t.height[t._idx(10, z)] += 1.0
-	var layered: int = t.layers.size() - t.layers.count(0)
-	_check(layered > 50 and t.layers.has(t.LAYERS), "the ground has layers in it (%d columns)" % layered)
+
+
+func _check_shape(t, step: int) -> void:
 	var cpc: int = t.cells / t.chunk_cells
-	for step: int in t.LOD_STEPS:
-		var worst := [0.0, 0.0, 0.0, 0.0]
-		var pixels := 0
-		var spoil := 0
-		var agree := true
-		for cz in cpc:
-			for cx in cpc:
-				var a: Array = t._chunk_surface(cx, cz, step, true)
-				var b: Array = t._chunk_surface_native(cx, cz, step, true)
-				for k in 4:
-					worst[k] = maxf(worst[k], _worst(a[k], b[k]))
-				agree = agree and a[4] == b[4] and a[5].size() == b[5].size() and a[6].size() == b[6].size()
-				spoil += 1 if a[4] else 0
-				for k in [5, 6]:
-					for q in a[k].size():
-						pixels = maxi(pixels, absi(a[k][q] - b[k][q]))
-		_check(worst.max() < 1e-4, "every %d cells: same vertices, normals, colours and uvs (max difference %s)"
-				% [step, String.num_scientific(worst.max())])
-		_check(agree and spoil > 0 and pixels <= 1, "and the same pictures (max difference %d of 255)" % pixels)
+	var cv: int = t.chunk_cells / step + 1
+	var off := 0.0      # how far a vertex is from the ground
+	var turned := 0.0   # and a normal from the slope there
+	var skirt := true
+	var sizes := true
+	for cz in cpc:
+		for cx in cpc:
+			var s: Array = t._chunk_surface(cx, cz, step, true)
+			var verts: PackedVector3Array = s[0]
+			for k in 4:
+				sizes = sizes and s[k].size() == cv * cv + 4 * cv
+			sizes = sizes and s[5].size() == cv * cv * 4 and s[6].size() == cv * cv * 2
+			for lz in cv:
+				for lx in cv:
+					var x: int = cx * t.chunk_cells + lx * step
+					var z: int = cz * t.chunk_cells + lz * step
+					var at := Vector3((x - t.cells * 0.5) * t.cell_size, t.height[t._idx(x, z)],
+							(z - t.cells * 0.5) * t.cell_size)
+					off = maxf(off, verts[lz * cv + lx].distance_to(at))
+					var along: float = t.height[t._idx(maxi(x - step, 0), z)] - t.height[t._idx(mini(x + step, t.cells), z)]
+					var down: float = t.height[t._idx(x, maxi(z - step, 0))] - t.height[t._idx(x, mini(z + step, t.cells))]
+					turned = maxf(turned, s[1][lz * cv + lx].distance_to(
+							Vector3(along, 2.0 * t.cell_size * step, down).normalized()))
+			# The skirt hangs straight down from the edges, in the colours of the edge.
+			for side in 4:
+				for e in cv:
+					var from: int = t._edge_vertex(side, e, cv)
+					var k: int = cv * cv + side * cv + e
+					var hang := verts[from] - verts[k]
+					skirt = skirt and is_zero_approx(hang.x) and is_zero_approx(hang.z) and hang.y > 0.3 \
+							and s[2][k] == s[2][from]
+	_check(sizes, "every %d cells: the right number of everything" % step)
+	_check(off < 1e-4 and turned < 1e-4, "on the ground and square to it (off by %.6f m, %.6f)" % [off, turned])
+	_check(skirt, "with a skirt all round")
+
+
+## What the ground looks like at column (x, z): its vertex colour, lumpiness and
+## looseness, and the pixel of the same in the picture.
+func _look(t, x: int, z: int) -> Dictionary:
+	var c := Vector2i(x, z) / int(t.chunk_cells)
+	var cv: int = t.chunk_cells + 1
+	var s: Array = t._chunk_surface(c.x, c.y, 1, true)
+	var k: int = (z - c.y * t.chunk_cells) * cv + x - c.x * t.chunk_cells
+	return {"colour": s[2][k], "lumps": s[3][k].x, "free": s[3][k].y, "spoil": s[4],
+			"pixel": Color8(s[5][k * 4], s[5][k * 4 + 1], s[5][k * 4 + 2], s[5][k * 4 + 3])}
+
+
+func _like(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) < 0.01 and absf(a.g - b.g) < 0.01 and absf(a.b - b.b) < 0.01
+
+
+func _check_soil(t) -> void:
+	var lawn := _look(t, 60, 60)
+	_check(_like(lawn.colour, Soil.COLOR_SOLID[Soil.TOPSOIL]) and lawn.colour.a == 1.0, "untouched ground is grass")
+	_check(_look(t, 9, 55).colour.a == 0.0, "but not on a steep face")
+	# Set by hand, so what is on top is known exactly.
+	var i: int = t._idx(50, 40)
+	var put := func(pile: Array) -> void:
+		t._take_top(i, INF, Soil.empty())
+		t.loose[i] = 0.0
+		t.grass[i] = 0
+		for p: Array in pile:
+			var add := Soil.empty()
+			add[p[0]] = p[1]
+			t._put_on_top(i, add)
+			t.loose[i] += p[1]
+		t.height[i] = t.orig[i] + t.loose[i]
+	put.call([])
+	var bare := _look(t, 50, 40)
+	_check(_like(bare.colour, Soil.COLOR_SOLID[t.material_at(i, t.orig[i] - 0.01)]) and bare.free == 0.0,
+			"bare ground shows what it is made of")
+	put.call([[Soil.SAND, 0.3], [Soil.CLAY, 0.2]])
+	var clay := _look(t, 50, 40)
+	_check(_like(clay.colour, Soil.COLOR_LOOSE[Soil.CLAY]) and is_equal_approx(clay.lumps, Soil.LUMPS[Soil.CLAY])
+			and clay.free == 1.0 and clay.spoil, "clay tipped on sand hides it")
+	_check(_like(clay.pixel, clay.colour), "and the picture has the same colour")
+	put.call([[Soil.SAND, 0.3], [Soil.CLAY, 0.02]])
+	var skim: Color = _look(t, 50, 40).colour
+	var part: Color = Soil.COLOR_LOOSE[Soil.SAND].lerp(Soil.COLOR_LOOSE[Soil.CLAY], 0.02 / t.COVER_DEPTH)
+	_check(_like(skim, part), "a skim of it only tints the sand")
+	put.call([[Soil.SAND, 0.3]])
+	t.compaction[i] = 1.0
+	var rolled := _look(t, 50, 40)
+	_check(rolled.free == 0.0 and rolled.colour.get_luminance() < Soil.COLOR_LOOSE[Soil.SAND].get_luminance() * 0.9,
+			"rolled sand is darker and firm")

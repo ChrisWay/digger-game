@@ -1,7 +1,7 @@
-// Parity test for the C# settling solver. Replays a scenario written by
-// tests/make_settle_fixture.gd (run on the standard Godot build, so it used
-// the GDScript solver) and checks the C# solver ends up with the same ground,
-// both on the whole grid and through moving windows like the game uses.
+// Tests for the C# settling solver. Settles a plot of ground written by
+// tests/make_settle_fixture.gd and checks that it comes to rest with every slope
+// gentle enough and no soil lost, that slides take time, and that moving windows
+// like the game uses give the same ground as the whole plot.
 // Run:  dotnet run --project tests/csharp -- <fixture file>
 using System;
 using System.IO;
@@ -84,19 +84,46 @@ static class Program
         return (d, odd);
     }
 
-    static void CheckLayers(State a, State b, double tolerance)
+    static void CheckLayers(State a, State b)
     {
         var (d, odd) = CompareLayers(a, b);
-        int most = 0, layered = 0;
-        foreach (byte c in b.LayerCount)
+        Check(odd == 0 && d == 0.0, $"and the same layers (max difference {d:E1} m, {odd} columns with another number)");
+    }
+
+    /// How far (m) the worst slope is over what it can stand at, by the rules
+    /// written out again here: loose soil by its slope limit, a native face by its
+    /// material.
+    static double WorstSlope(SettleParams p, State s, float[] orig, byte[] sand)
+    {
+        int n = p.Cells + 1;
+        double worst = 0;
+        for (int i = 0; i < n * n; i++)
+            foreach (var (dx, dz) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1) })
+            {
+                int x = i % n + dx, z = i / n + dz;
+                if (x < 0 || z < 0 || x >= n || z >= n) continue;
+                int j = z * n + x;
+                double dist = p.CellSize * Math.Sqrt(dx * dx + dz * dz);
+                if (s.Loose[i] > 1e-6f)
+                    worst = Math.Max(worst, Math.Min((double)s.Height[i] - s.Height[j] - s.TanCell[i] * dist, s.Loose[i]));
+                double top = (double)s.Height[i] - s.Loose[i];
+                int m = SettleCore.MaterialAt(p, orig[i], sand[i], top - 0.01);
+                if (top > p.FloorHeight + 0.01)
+                    worst = Math.Max(worst, top - s.Height[j] - p.TanSolid[m] * dist);
+            }
+        return worst;
+    }
+
+    /// How many columns have layers, and the most any has.
+    static (int, int) Layered(State s)
+    {
+        int count = 0, most = 0;
+        foreach (byte c in s.LayerCount)
         {
+            count += c > 0 ? 1 : 0;
             most = Math.Max(most, c);
-            layered += c > 0 ? 1 : 0;
         }
-        // Whether soil joins a layer or starts one can hang on the last digit, so
-        // now and then a column comes out differently.
-        Check(odd <= layered / 100 && d < tolerance && most == SettleCore.Layers,
-            $"and so do its layers (max difference {d:E1} m, {odd} of {layered} layered columns with another number)");
+        return (count, most);
     }
 
     static double[] MaterialTotals(State s)
@@ -187,26 +214,18 @@ static class Program
         var before = State.Read(r, n);
         var orig = State.Floats(r, n);
         var sand = r.ReadBytes(n);
-        int midPasses = r.ReadInt32();
-        var mid = State.Read(r, n);
-        int restPasses = r.ReadInt32();
-        var rest = State.Read(r, n);
-        int slideFrames = r.ReadInt32();
-        var sliding = State.Read(r, n);
 
-        Console.WriteLine("C# settling solver vs GDScript");
+        Console.WriteLine("settling the whole plot");
+        double steep = WorstSlope(p, before, orig, sand);
+        Check(steep > 1.0, $"it starts too steep (by up to {steep:F2} m)");
         var s = before.Clone();
         var active = active0;
-        int got = SettleCore.Run(p, Whole(p, s, orig, sand), ref active, out _, midPasses);
-        Check(got == midPasses, $"ran {got} passes");
-        double d = Compare(s, mid);
-        Check(d < 1e-5, $"after {midPasses} passes the ground matches (max difference {d:E1} m)");
-        CheckLayers(s, mid, 1e-5);
-        got += SettleCore.Run(p, Whole(p, s, orig, sand), ref active, out _, 100000);
-        Check(!active.HasArea, $"came to rest after {got} passes (GDScript: {restPasses})");
-        d = Compare(s, rest);
-        Check(d < 1e-4, $"at rest the ground matches (max difference {d:E1} m)");
-        CheckLayers(s, rest, 1e-4);
+        int got = SettleCore.Run(p, Whole(p, s, orig, sand), ref active, out _, 100000);
+        Check(!active.HasArea, $"came to rest after {got} passes");
+        double d = WorstSlope(p, s, orig, sand);
+        Check(d < 0.005, $"no slope is steeper than it can stand (worst is {d * 1000.0:F2} mm over)");
+        var (layered, most) = Layered(s);
+        Check(layered > 100 && most == SettleCore.Layers, $"with soil in layers ({layered} columns, up to {most})");
         var t0 = MaterialTotals(before);
         var t1 = MaterialTotals(s);
         double collapsed = 0, drift = 0;
@@ -222,22 +241,30 @@ static class Program
         Check(drift < 1e-3, $"soil conserved (drift {drift:E1} m3, {collapsed * p.CellSize * p.CellSize:F3} m3 of wall collapsed)");
 
         Console.WriteLine("sliding at speed");
+        const int slideFrames = 20;
         var sl = before.Clone();
         var al = active0;
         for (int frame = 1; frame <= slideFrames; frame++)
-            RunWindowed(p, sl, orig, sand, ref al, 4, 1.0 / 240.0, frame);
-        d = Compare(sl, sliding);
-        Check(d < 1e-4, $"after {slideFrames} frames the slide matches (max difference {d:E1} m)");
-        CheckLayers(sl, sliding, 1e-4);
+            SettleCore.Run(p, Whole(p, sl, orig, sand), ref al, out _, 4, 1.0 / 240.0, frame);
+        double slid = MaxDiff(sl.Height, before.Height), all = MaxDiff(s.Height, before.Height);
+        Check(slid > 0.02 && slid < all * 0.8, $"after {slideFrames} frames it is part of the way ({slid:F2} of {all:F2} m)");
         Check(al.HasArea, "and is still going");
+        Array.Fill(p.SlideStamp, -p.SlideRestFrames - 1);
+        var sm = before.Clone();
+        var am = active0;
+        for (int frame = 1; frame <= slideFrames; frame++)
+            RunWindowed(p, sm, orig, sand, ref am, 4, 1.0 / 240.0, frame);
+        d = Compare(sm, sl);
+        Check(d == 0.0, $"the same through moving windows (max difference {d:E1} m)");
+        CheckLayers(sm, sl);
 
         Console.WriteLine("windowed, like the game");
         var sw = before.Clone();
         var aw = active0;
         int wpasses = RunWindowed(p, sw, orig, sand, ref aw, 100000);
         d = Compare(sw, s);
-        Check(!aw.HasArea && d < 1e-6, $"same result through moving windows ({wpasses} passes, max difference {d:E1} m)");
-        CheckLayers(sw, s, 1e-6);
+        Check(!aw.HasArea && d == 0.0, $"same result through moving windows ({wpasses} passes, max difference {d:E1} m)");
+        CheckLayers(sw, s);
 
         double worst = 0;
         foreach (int mg in new[] { 2, 8, 64 })

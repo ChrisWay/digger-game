@@ -1,8 +1,6 @@
 // Pure C# core of the settling solver: no Godot types, so it can be unit
 // tested with plain .NET (tests/csharp) as well as run inside the game via
-// SettleSolver.cs. See DigTerrain._settle_step() in dig_terrain.gd for the
-// algorithm and its reasoning; the arithmetic matches it (doubles for the
-// maths, floats for storage), so both give the same piles.
+// SettleSolver.cs. The maths is in doubles and the storage in floats.
 
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
@@ -163,7 +161,17 @@ namespace DiggerGame
         }
 
         /// <summary>
-        /// Runs up to maxPasses relaxation passes over active (grid coords) on
+        /// Settles the ground. In each relaxation pass every pair of neighbouring
+        /// columns (4-way plus diagonals) is checked once, and any slope steeper
+        /// than the allowed angle moves half the excess downhill, which conserves
+        /// soil and converges without oscillating. The allowed angle comes from
+        /// whatever is on the high side: its loose mix, or the native material in
+        /// its face.
+        ///
+        /// With a dt soil can't move further than its sliding speed allows, and it
+        /// speeds up for dt * maxPasses the first time it moves each frame (clock).
+        ///
+        /// Runs up to maxPasses passes over active (grid coords) on
         /// the window's arrays, in place. Stops early once at rest, or when the
         /// moving region reaches the window's edge (the caller cuts a new
         /// window). Returns the passes done; active is updated and dirty covers
@@ -263,7 +271,9 @@ namespace DiggerGame
                                 limit = speed * flux;
                             }
                             double moved = 0.0;
-                            // Over-steep native face breaks off into loose material.
+                            // Over-steep native ground breaks off and becomes loose.
+                            // Only the exposed native face counts: a loose pile on top
+                            // of flat ground doesn't make the ground under it collapse.
                             double solidTop = (double)height[hi] - loose[hi];
                             double face = solidTop - height[lo];
                             if (face > p.TanSolidMin * dist)
@@ -411,8 +421,9 @@ namespace DiggerGame
             return Vector256.Sum(Load(looseMat, i * 4) * p.SwellMix);
         }
 
-        // Layers of loose material: the same functions as in dig_terrain.gd, where
-        // they are explained. Amounts are thicknesses in the ground, by material.
+        // Layers of loose material. Digging and tipping have the same functions in
+        // dig_terrain.gd, where they are explained; keep the two in step. Amounts
+        // are thicknesses in the ground, by material.
 
         /// <summary>What layer k of column i is made of (0 = the lowest).</summary>
         private static Mix LayerMix(SettleWindow win, int i, int k)
