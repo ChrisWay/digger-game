@@ -129,6 +129,7 @@ func _apply_preset() -> void:
 	match preset:
 		Preset.LARGE:
 			display_name = "20 t excavator"
+			voice = EngineVoice.big_excavator()
 			operating_mass = 20000.0
 			track_length = 4.4
 			track_width = 0.6
@@ -161,6 +162,7 @@ func _apply_preset() -> void:
 			stick = -100.0
 		Preset.MINI:
 			display_name = "Mini digger"
+			voice = EngineVoice.mini_digger()
 			max_wade = 0.5
 
 
@@ -290,10 +292,8 @@ func _physics_process(delta: float) -> void:
 				_stick.global_position, _stick.global_basis.x, delta)
 		bucket = _move_joint(_j_bucket, bucket, i_bucket, bucket_speed_deg, bucket_min, bucket_max,
 				_bucket.global_position, _bucket.global_basis.x, delta)
-		for pair in [[boom, i_boom, boom_min, boom_max], [stick, i_stick, stick_min, stick_max],
-				[bucket, i_bucket, bucket_min, bucket_max]]:
-			if (pair[1] > 0.1 and pair[0] >= pair[3]) or (pair[1] < -0.1 and pair[0] <= pair[2]):
-				stops += 1
+		stops = _at_stops([[boom, i_boom, boom_min, boom_max], [stick, i_stick, stick_min, stick_max],
+				[bucket, i_bucket, bucket_min, bucket_max]])
 	_settle_joints([&"slew", &"boom", &"stick", &"bucket"], was, [_j_slew, _j_boom, _j_stick, _j_bucket])
 	# The tracks take a moment to get twenty tonnes going, and to stop it.
 	# Turning flips when reversing (keyboard feel).

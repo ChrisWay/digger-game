@@ -50,6 +50,9 @@ const BINDINGS := {
 	"recover_machine": [[KEY_BACKSPACE], [], []],
 	"toggle_help": [[KEY_H], [], []],
 	"toggle_fullscreen": [[KEY_F11], [], []],
+	"volume_down": [[KEY_MINUS, KEY_KP_SUBTRACT], [], []],
+	"volume_up": [[KEY_EQUAL, KEY_KP_ADD], [], []],
+	"mute": [[KEY_N], [], []],
 	"toggle_stats": [[KEY_F3], [], []],
 }
 

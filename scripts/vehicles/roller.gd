@@ -44,6 +44,7 @@ func _ready() -> void:
 	super()
 	if display_name == "Machine":
 		display_name = "Roller"
+	voice = EngineVoice.roller()
 	_foot_half_length = wheelbase * 0.5
 	_foot_half_width = drum_width * 0.5
 	max_climb_deg = 25.0
@@ -131,9 +132,9 @@ func _physics_process(delta: float) -> void:
 	# The drum visibly buzzes when vibrating.
 	_shake = move_toward(_shake, 1.0 if vibrating else 0.0, delta * 3.0)
 	_drum.position.y = drum_radius + sin(Time.get_ticks_msec() * 0.25) * 0.006 * _shake
-	var vib := 0.35 * _shake
-	_set_hydraulics([vib], 0, absf(throttle), 1.0)
-	engine_load = clampf(engine_load + vib, 0.0, 1.0)
+	drum_shake = _shake
+	_set_hydraulics([0.35 * _shake], 0, absf(throttle), 1.0)
+	engine_load = clampf(engine_load + 0.3 * _shake, 0.0, 1.0)
 	_update_stability(delta)
 	_end_frame(delta)
 

@@ -103,6 +103,7 @@ func _ready() -> void:
 	super()
 	if display_name == "Machine":
 		display_name = "Backhoe loader"
+	voice = EngineVoice.backhoe_loader()
 	_foot_half_length = wheelbase * 0.5
 	_foot_half_width = axle_track * 0.5
 	max_climb_deg = 28.0
@@ -256,6 +257,7 @@ func _physics_process(delta: float) -> void:
 	var free := 1.0
 	if tipped_over:
 		_stop_joints()
+		foot_throttle = 0.0
 		_set_hydraulics([], 0, 0.0, 1.0)
 	elif rear_mode:
 		_j_lift.stop()
@@ -281,7 +283,9 @@ func _physics_process(delta: float) -> void:
 		bucket = _move_joint(_j_bucket, bucket, d, bucket_speed_deg, BUCKET_MIN, BUCKET_MAX,
 				_hoe_bucket.global_position, _hoe_bucket.global_basis.x, delta)
 		_settle_joints([&"slew", &"boom", &"stick", &"bucket"], was, [_j_slew, _j_boom, _j_stick, _j_bucket])
-		_set_hydraulics([a, b, c, d], 0, 0.0, hoe_soil.resistance)
+		foot_throttle = -1.0
+		_set_hydraulics([a, b, c, d], _at_stops([[slew, a, -85.0, 85.0], [boom, b, BOOM_MIN, BOOM_MAX],
+				[stick, c, STICK_MIN, STICK_MAX], [bucket, d, BUCKET_MIN, BUCKET_MAX]]), 0.0, hoe_soil.resistance)
 	else:
 		_j_slew.stop()
 		_j_boom.stop()
@@ -305,7 +309,10 @@ func _physics_process(delta: float) -> void:
 		if absf(throttle) > 0.01:
 			free = loader_soil.freedom(_loader_bucket, _terrain, -global_basis.z * signf(throttle))
 			loader_soil.resistance = minf(loader_soil.resistance, free)
-		_set_hydraulics([b, d], 0, absf(throttle), loader_soil.resistance)
+		# The operator gives it some throttle to work the loader too.
+		foot_throttle = maxf(absf(throttle), 0.55 * clampf(absf(b) + absf(d), 0.0, 1.0))
+		_set_hydraulics([b, d], _at_stops([[lift, b, LIFT_MIN, LIFT_MAX], [tilt, d, TILT_MIN, TILT_MAX]]),
+				absf(throttle), loader_soil.resistance)
 	_to_ground(clampf(delta * 10.0, 0.0, 1.0))
 	_drive(throttle, steer_in, free, delta)
 	_after_drive()
