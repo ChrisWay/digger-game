@@ -396,7 +396,9 @@ speeds and joint limits are numbers in the scripts. The excavator script has
   ground holds its load in. Out of the ground, it pours off whatever its tilt
   can't hold. Dragged heel-first along the ground, the bucket pushes soil
   ahead of it in a ridge as wide as itself, clear of its next cut, and never
-  more than it sweeps through. The back of a bucket levels loose soil: it
+  more than it sweeps through. That heap stands no steeper than loose soil can:
+  once it is high against the bucket, more runs down its front and out past its
+  ends (`BucketSoil._heap_against`). The back of a bucket levels loose soil: it
   strikes off what it moves into, heaps that up ahead of itself and packs down
   what it rides over (`BucketSoil._push_soil`, `DigTerrain.strike_off`). Loose
   soil under it takes the weight bit by bit as it packs

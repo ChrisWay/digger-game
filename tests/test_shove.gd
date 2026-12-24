@@ -1,6 +1,7 @@
 extends SceneTree
 ## Headless check that shoving a buried bucket sideways or away from the
-## machine heaps the soil up beside it, instead of throwing it up in a spike.
+## machine, or swinging it through deep loose sand, heaps the soil up beside it
+## instead of throwing it up in a spike.
 ## Run:  godot --headless --path . -s res://tests/test_shove.gd
 
 const FRAMES := 150
@@ -15,6 +16,7 @@ var cases := []
 var highest := 0.0
 var best := {}
 var v0 := 0.0
+var base := PackedFloat32Array()  ## the ground before it was shoved
 
 
 func _initialize() -> void:
@@ -43,7 +45,7 @@ func rise(m) -> float:
 	for z in range(int(g.y) - 30, int(g.y) + 30):
 		for x in range(int(g.x) - 30, int(g.x) + 30):
 			var i: int = t._idx(x, z)
-			top = maxf(top, t.height[i] - t.orig[i])
+			top = maxf(top, t.height[i] - base[i])
 	return top
 
 
@@ -55,6 +57,32 @@ func total() -> float:
 		for b in ([m.loader_soil, m.hoe_soil] if "loader_soil" in m else m.buckets()):
 			sum += Soil.in_ground(b.load_mix)
 	return sum + Soil.in_ground(main.get_node("SoilParticles").in_flight())
+
+
+## Lays a deep bed of loose sand along the way the bucket will swing, and puts
+## the bucket [param sunk] of its size deep in it, floor at [param attitude].
+func start_in_sand(m, sunk: float, attitude: float) -> void:
+	t.reset_terrain()
+	m.boom = -15.0
+	m.bucket = attitude - m.boom - m.stick
+	m._apply_joints()
+	var size: float = m._tool.edge_local.length()
+	var arm: Vector3 = m._tool_node.global_position - m.global_position
+	arm.y = 0.0
+	for k in range(-2, 9):
+		t.deposit(m.global_position + arm.rotated(Vector3.UP, k * 0.3), size * 2.2, size * size * size * 6.0,
+				Soil.pure(Soil.SAND))
+	t.settle_fully()
+	while m.boom < 60.0:
+		var deep := -INF
+		for p: Vector3 in m._tool._shell:
+			var w: Vector3 = m._tool_node.global_transform * p
+			deep = maxf(deep, t.get_height_at(w) - w.y)
+		if deep <= sunk * size:
+			break
+		m.boom += 0.5
+		m.bucket -= 0.5
+		m._apply_joints()
 
 
 func _physics_process(_dt: float) -> bool:
@@ -76,11 +104,16 @@ func _physics_process(_dt: float) -> bool:
 		for way: String in ["slew_left", "stick_out"]:
 			cases.append([hoe, 0.0, way])
 			cases.append([hoe, -14.0, way])
+		# [machine, how deep, which way, angle of the bucket], in loose sand.
+		for deep: float in [0.3, 0.7]:
+			for attitude: float in [-100.0, -150.0]:
+				cases.append([big, deep, "slew_left", attitude])
+				cases.append([mini, deep, "slew_left", attitude])
 	var m = cases[0][0]
 	var way: String = cases[0][2]
 	sf += 1
 	if sf == 1:
-		var k := cases.size()
+		var k := cases.size() % 20
 		main._activate(m)
 		m.empty_buckets()
 		m.teleport(Vector3(-40 + (k % 4) * 14, 0, -40 + (k / 4) * 18), 0.0)
@@ -89,6 +122,10 @@ func _physics_process(_dt: float) -> bool:
 		m.stick = -75.0
 		m.bucket = -40.0
 		m._apply_joints()
+		if cases[0].size() > 3:
+			m.teleport(Vector3(35, 0, 30 if m.name == "MiniDigger" else -30), 0.0)
+			start_in_sand(m, cases[0][1], cases[0][3])
+		base = t.height.duplicate()
 		m._reset_motion()
 		highest = 0.0
 		v0 = total()
@@ -100,8 +137,10 @@ func _physics_process(_dt: float) -> bool:
 	hold("")
 	sf = 0
 	var size: float = m._tool.edge_local.length()
-	check(highest < size, "%s, boom %.0f°, %s: soil rises %.2f m (bucket %.2f m)" % [m.display_name, cases[0][1],
-			way, highest, size])
+	var how := "boom %.0f°" % cases[0][1]
+	if cases[0].size() > 3:
+		how = "%.1f deep in sand at %.0f°" % [cases[0][1], cases[0][3]]
+	check(highest < size, "%s, %s, %s: soil rises %.2f m (bucket %.2f m)" % [m.display_name, how, way, highest, size])
 	if absf(total() - v0) > 1e-3:
 		check(false, "soil lost or gained (%.6f m3)" % (total() - v0))
 	best[way] = maxf(best.get(way, 0.0), highest)

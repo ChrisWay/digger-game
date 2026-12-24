@@ -429,12 +429,15 @@ func press(world_pos: Vector3, radius: float, target_y: float, side: Vector3,
 ## [param rect]) that stands above the height in [param down_to] (world), no more
 ## than its [param most] metres, after packing it by its [param pack]. Columns
 ## that don't reach [param over] are cleared whatever their [param most].
-## Undisturbed ground stays. Returns the loose volume taken, and adds what it was
-## to [param out_mix].
+## Undisturbed ground stays. Takes at most [param limit] m^3 altogether, a share of
+## it from each. Returns the loose volume taken, and adds what it was to
+## [param out_mix].
 func strike_off(rect: Rect2i, columns: Array[Vector2i], down_to: PackedFloat32Array, most: PackedFloat32Array,
-		pack: PackedFloat32Array, over: float, out_mix: Array[float]) -> float:
-	var total := 0.0
-	var any := false
+		pack: PackedFloat32Array, over: float, limit: float, out_mix: Array[float]) -> float:
+	var off := PackedFloat32Array()
+	off.resize(columns.size())
+	var wanted := 0.0
+	var packed := false
 	var base := global_position.y
 	for k in columns.size():
 		var i := _idx(columns[k].x, columns[k].y)
@@ -443,13 +446,18 @@ func strike_off(rect: Rect2i, columns: Array[Vector2i], down_to: PackedFloat32Ar
 		var target := down_to[k] - base
 		if pack[k] > 0.0 and compaction[i] < 1.0 and height[i] > target - 0.005:
 			_compact(i, compaction[i] + pack[k] * minf(1.0, compact_reach / loose[i]))
-			any = true
+			packed = true
 		var t := minf(height[i] - target, loose[i])
 		if height[i] > over - base:
 			t = minf(t, most[k])
-		if t > 1e-4:
-			total += _remove(i, t, out_mix).x
-	if any or total > 0.0:
+		off[k] = maxf(t, 0.0)
+		wanted += off[k]
+	var share := minf(1.0, limit / maxf(wanted * cell_size * cell_size, 1e-9))
+	var total := 0.0
+	for k in columns.size():
+		if off[k] * share > 1e-4:
+			total += _remove(_idx(columns[k].x, columns[k].y), off[k] * share, out_mix).x
+	if packed or total > 0.0:
 		_touch(rect)
 	return total
 

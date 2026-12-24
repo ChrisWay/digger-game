@@ -66,6 +66,12 @@ const REST_SINK := 0.02
 const CLEARANCE := 0.05
 ## Pushing down this far packs loose soil firm (GUESS).
 const PACK_DEPTH := 0.15
+## Soil the bucket pushes along is heaped up no steeper than this: a little
+## gentler than loose soil slides at.
+const HEAP_SLOPE := 0.5
+## How far that heap can spread: patches ahead of the face, and past each end.
+const HEAP_ROWS := 6
+const HEAP_ENDS := 2
 
 var _prev_xf := Transform3D.IDENTITY
 var _has_prev := false
@@ -132,18 +138,14 @@ func update(node: Node3D, terrain: DigTerrain, particles: SoilParticles, delta: 
 					fill = Soil.total(load_mix)
 				else:
 					# Heap it up clear of the next cut so it is pushed along,
-					# not cut again on the spot.
-					# A lot at once goes over a wider patch, as a heap would.
+					# not cut again on the spot. A lot at once goes over a
+					# wider patch, as a heap would.
 					var dep_r := maxf(maxf(width * 0.3, 0.2), 1.4 * pow(cut_total, 1.0 / 3.0))
-					var ahead := edge + flat.normalized() * (r + dep_r + 0.1)
-					# All along the face that pushes it, not on one spot in
-					# the middle, where it would stand up in a spike.
-					var along := flat.normalized().cross(Vector3.UP)
+					var dir := Vector2(flat.x, flat.z).normalized()
+					var along := Vector3(-dir.y, 0.0, dir.x)
 					var face := width * absf(along.dot(side)) + absf(along.dot(edge - xf.origin))
-					var spots := maxi(1, int(ceil(face / dep_r)))
-					for k in spots:
-						var off := (float(k) + 0.5) / spots - 0.5
-						terrain.deposit(ahead + along * off * face, dep_r, cut_total / spots, cut_mix)
+					_heap_against(terrain, Vector2(edge.x, edge.z) + dir * (r + dep_r + 0.1), dir, face, dep_r,
+							cut_total, cut_mix)
 	if noise:
 		_make_noise(xf, vel, terrain, cut_mix, solid_cut / cut_total if cut_total > 0.0 else -1.0, in_ground)
 	_push_soil(xf, was, terrain, delta)
@@ -372,8 +374,11 @@ func _push_soil(xf: Transform3D, was: Transform3D, terrain: DigTerrain, delta: f
 			most.append(drop * part)
 			# What it slides over packs less than what it is pressed down on.
 			pack.append(minf(drop, sunk + 0.3 * drop) / PACK_DEPTH)
+	# Soil pushed onto a parked machine's bucket from elsewhere stays there, mostly:
+	# shifting on its wheels a little, the bucket threw it all back out.
+	var limit := 1.5 * width * edge_local.length() * moved.length()
 	var mix := Soil.empty()
-	var cut := terrain.strike_off(rect, columns, down_to, most, pack, lerpf(now.bottom, now.top, part), mix)
+	var cut := terrain.strike_off(rect, columns, down_to, most, pack, lerpf(now.bottom, now.top, part), limit, mix)
 	if cut <= 0.0:
 		return
 	if flat.length() > absf(moved.y) * 0.5:
@@ -384,18 +389,52 @@ func _push_soil(xf: Transform3D, was: Transform3D, terrain: DigTerrain, delta: f
 
 
 ## Heaps [param volume] of soil up just clear of the bucket on the side facing
-## [param dir], all along the face that pushes it: on one spot it would stand up
-## in a spike.
+## [param dir], along the face that pushes it.
 func _heap_up(terrain: DigTerrain, under: Underside, dir: Vector2, volume: float, mix: Array[float]) -> void:
 	var spill := maxf(maxf(width * 0.25, 0.2), 1.4 * pow(volume, 1.0 / 3.0))
 	var across := dir.orthogonal()
 	var left := under.reach(across, width * 0.5)
 	var right := under.reach(-across, width * 0.5)
-	var spots := maxi(1, ceili((left + right) / spill))
-	var out := dir * (under.reach(dir, width * 0.5) + spill + terrain.cell_size * 0.5)
-	for k in spots:
-		var p := under.at + out + across * lerpf(-right, left, (k + 0.5) / spots)
-		terrain.deposit(Vector3(p.x, 0.0, p.y), spill, volume / spots, mix)
+	var middle := under.at + dir * (under.reach(dir, width * 0.5) + spill + terrain.cell_size * 0.5) \
+			+ across * (left - right) * 0.5
+	_heap_against(terrain, middle, dir, left + right, spill, volume, mix)
+
+
+## Adds [param volume] of soil to the heap that a face [param face] metres wide
+## pushes along towards [param dir] (unit), in patches of [param radius].
+## [param middle] is the nearest spot to the face it can go. A heap can't stand
+## steeper than it slides, so once it is high against the face, more runs down its
+## front and out past the ends. Always dropping it in the same place piled it up
+## faster than it could slide off, into a spike twice as high as the bucket.
+func _heap_against(terrain: DigTerrain, middle: Vector2, dir: Vector2, face: float, radius: float, volume: float,
+		mix: Array[float]) -> void:
+	var across := dir.orthogonal()
+	var spots := maxi(1, ceili(face / radius))
+	var gap := face / spots
+	var at: Array[Vector2] = []
+	# How high the ground would be at the face, if it sloped down from there.
+	var level := PackedFloat32Array()
+	for row in HEAP_ROWS:
+		for k in range(-HEAP_ENDS, spots + HEAP_ENDS):
+			var off := (k + 0.5) * gap - face * 0.5
+			var out := row * radius
+			var p := middle + dir * out + across * off
+			at.append(p)
+			level.append(terrain.get_height_at(Vector3(p.x, 0.0, p.y))
+					+ HEAP_SLOPE * Vector2(out, maxf(absf(off) - (face - gap) * 0.5, 0.0)).length())
+	# Each patch where it is lowest, counting those before it.
+	var rise := volume / spots / (radius * radius)
+	for n in spots:
+		var best := 0
+		for k in level.size():
+			if level[k] < level[best]:
+				best = k
+		level[best] += rise
+		var p := terrain.roll(Vector3(at[best].x, 0.0, at[best].y))
+		# Not back under the bucket.
+		if (Vector2(p.x, p.z) - middle).dot(dir) < 0.0:
+			p = Vector3(at[best].x, 0.0, at[best].y)
+		terrain.deposit(p, radius, volume / spots, mix)
 
 
 ## How freely the bucket can move in world direction [param dir] (0..1),
