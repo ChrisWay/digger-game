@@ -61,37 +61,64 @@ namespace DiggerGame
             return rows;
         }
 
-        /// <summary>Whether state is from Save, for ground of this size.</summary>
-        public static bool Fits(SoilGrid g, Dictionary state)
+        /// <summary>
+        /// Whether state is from Save, for ground of this size. The cells may be twice as wide, as
+        /// they were before fine_cells was the normal thing.
+        /// </summary>
+        public static bool Fits(SoilGrid g, Dictionary state) =>
+            Fits(g.Cells, g.CellSize, state) || Fits(g.Cells / 2, g.CellSize * 2.0, state);
+
+        private static bool Fits(int cells, double cellSize, Dictionary state)
         {
-            if (!Has(state, "cells", Godot.Variant.Type.Int) || state["cells"].AsInt32() != g.Cells
+            if (!Has(state, "cells", Godot.Variant.Type.Int) || state["cells"].AsInt32() != cells
                 || !Has(state, "cell_size", Godot.Variant.Type.Float)
-                || !Godot.Mathf.IsEqualApprox(state["cell_size"].AsDouble(), g.CellSize)
+                || !Godot.Mathf.IsEqualApprox(state["cell_size"].AsDouble(), cellSize)
                 || !Has(state, "disturbed", Godot.Variant.Type.Rect2I) || !Has(state, "moisture", Godot.Variant.Type.Float))
                 return false;
+            int side = cells + 1;
             // Before there were layers it was all mixed.
             bool layered = state.ContainsKey("layers") || state.ContainsKey("layer_mat");
-            var arrays = Arrays(g);
-            for (int k = 0; k < arrays.Length; k++)
+            foreach (string name in Names)
             {
-                if (Names[k] == "layers" && !layered)
+                if (name == "layers" && !layered)
                     continue;
-                bool floats = arrays[k] is float[];
-                if (!Has(state, Names[k], floats ? Godot.Variant.Type.PackedFloat32Array : Godot.Variant.Type.PackedByteArray))
+                bool floats = name is not ("layers" or "grass" or "sand_mask");
+                if (!Has(state, name, floats ? Godot.Variant.Type.PackedFloat32Array : Godot.Variant.Type.PackedByteArray))
                     return false;
-                int size = floats ? state[Names[k]].AsFloat32Array().Length : state[Names[k]].AsByteArray().Length;
-                if (size != arrays[k].Length)
+                int size = floats ? state[name].AsFloat32Array().Length : state[name].AsByteArray().Length;
+                if (size != side * side * (name == "loose_mat" ? 4 : 1))
                     return false;
             }
             return !layered || Has(state, "layer_mat", Godot.Variant.Type.PackedFloat32Array)
-                && state["layer_mat"].AsFloat32Array().Length == LayeredRows(g.Side, state["layers"].AsByteArray()) * g.Side * RowSize;
+                && state["layer_mat"].AsFloat32Array().Length == LayeredRows(side, state["layers"].AsByteArray()) * side * RowSize;
         }
 
         private static bool Has(Dictionary state, string name, Godot.Variant.Type type) =>
             state.TryGetValue(name, out var value) && value.VariantType == type;
 
-        /// <summary>Puts back what Save gave. It has to fit.</summary>
-        public static void Load(SoilGrid g, Dictionary state)
+        /// <summary>
+        /// Puts back what Save gave, which has to fit, and returns the part of the site that had been
+        /// worked.
+        /// </summary>
+        public static GridRect Load(SoilGrid g, Dictionary state)
+        {
+            var r = state["disturbed"].AsRect2I();
+            var worked = new GridRect(r.Position.X, r.Position.Y, r.Size.X, r.Size.Y);
+            if (state["cells"].AsInt32() == g.Cells)
+            {
+                Fill(g, state);
+                return worked;
+            }
+            var wide = new SoilGrid(g.Rules, g.Cells / 2, g.CellSize * 2.0);
+            Fill(wide, state);
+            g.TakeOver(wide);
+            // The columns next to it are partly made of it.
+            return worked.HasArea
+                ? new GridRect(worked.X * 2 - 1, worked.Z * 2 - 1, worked.W * 2 + 1, worked.H * 2 + 1).Intersect(g.Whole)
+                : worked;
+        }
+
+        private static void Fill(SoilGrid g, Dictionary state)
         {
             var arrays = Arrays(g);
             for (int k = 0; k < arrays.Length; k++)

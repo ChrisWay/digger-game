@@ -138,11 +138,12 @@ func _physics_process(_dt: float) -> bool:
 				d.teleport(Vector3(0, 0, 0), 0.0)
 				# A 1.5 m deep pit whose edge is 0.4 m inside / 0.5 m outside
 				# the left track.
-				var edge := -3 if under else -9
-				for z in range(-10, 11):
-					for x in range(-20, edge):
-						var g: Vector2 = t._world_to_grid(Vector3(x * t.cell_size, 0, z * t.cell_size))
-						var i: int = t._idx(int(g.x), int(g.y))
+				var g: Vector2 = t._world_to_grid(Vector3.ZERO)
+				var edge := roundi((-0.375 if under else -1.125) / t.cell_size)
+				var long := roundi(1.25 / t.cell_size)
+				for z in range(-long, long + 1):
+					for x in range(-long * 2, edge):
+						var i: int = t._idx(int(g.x) + x, int(g.y) + z)
 						t._ground.SetValue("height", i, -1.5)
 						t._ground.SetValue("orig", i, -1.5)
 				t._ground.Touch(Rect2i(0, 0, t.verts_per_side, t.verts_per_side))

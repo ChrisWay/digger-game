@@ -457,15 +457,13 @@ public partial class Ground : RefCounted
     public void Load(Godot.Collections.Dictionary state)
     {
         using (state)
-        {
-            GroundFile.Load(_g, state);
-            _worked = ToGrid(state["disturbed"].AsRect2I());
-        }
+            _worked = GroundFile.Load(_g, state);
         _queue.Clear();
         var before = _chunks.Changed(ref _startTime);
         for (int c = 0; c < _chunks.PerSide * _chunks.PerSide; c++)
             if (before.Contains(c) || _start.Differs(_g, _chunks.Columns(c)))
                 _chunks.Add(c);
+        KeepForSaving();  // now, and not while it is being played
     }
 
     // The numbers themselves. Each call copies what it returns, so ask for a lot at once and not

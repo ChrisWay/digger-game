@@ -4,7 +4,7 @@ extends SceneTree
 ## the same computer. It checks nothing, and nothing is drawn, so what the graphics
 ## card would need isn't in it.
 ## Run:  godot --headless --path . --fixed-fps 60 -s res://tests/benchmark.gd
-## and with "-- fine" after that for fine_cells.
+## and with "-- wide" after that for cells of 12.5 cm (without fine_cells).
 
 const WARM_UP := 40  ## frames
 const POURING := 300
@@ -28,7 +28,7 @@ func _run() -> void:
 	seed(1)
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	t = main.get_node("Terrain")
-	t.fine_cells = "fine" in OS.get_cmdline_user_args()
+	t.fine_cells = not "wide" in OS.get_cmdline_user_args()
 	# Nothing gets saved here, but these aren't the player's in any case.
 	main.get_node("Sites").dir = "user://benchmark"
 	main.get_node("Career").save_path = "user://benchmark/career.cfg"

@@ -226,6 +226,29 @@ func _run() -> void:
 	main.open_site(1)
 	check(sites.open_slot == 1 and t.read_all("loose_mat") == was.loose_mat and t.read_all("layers").count(0) == t.read_all("layers").size(),
 			"so does one from before soil had layers, with it all mixed")
+	var older: Dictionary = sites.load_site(0)
+	var wide := DigTerrain.new()
+	wide.cells = t.cells / 2
+	wide.chunk_cells = 64
+	root.add_child(wide)
+	var hole := Vector3(20, 0, -20)
+	var grass := wide.get_height_at(hole)
+	for k in 10:
+		wide.carve(hole, 1.0, grass - 0.1 * (k + 1), 5.0)
+	wide.deposit(hole + Vector3(4, 0, 0), 1.0, 2.0, Soil.pure(Soil.SAND))
+	wide.settle_fully()
+	older.Terrain = wide.save_state()
+	sites.save_site(1, sites.info(0), older)
+	main.open_site(1)
+	check(sites.open_slot == 1 and sites.problem(1) == "", "one from before the cells were this small opens too")
+	check(absf(t.get_height_at(hole) - wide.get_height_at(hole)) < 1e-4 and t.get_height_at(hole) < grass - 0.7,
+			"with its hole (%.2f m deep)" % (grass - t.get_height_at(hole)))
+	check(absf(t.loose_volumes()[Soil.SAND] - wide.loose_volumes()[Soil.SAND]) < 1e-3, "and all of its sand")
+	await _frames(20)
+	main.save_site()
+	sites.finish_writing()
+	check(sites.load_site(1).Terrain.cells == t.cells, "and is saved with the small ones from then on")
+	wide.queue_free()
 	var cut := good.slice(0, good.size() / 2)
 	_refuses(cut, "half a file")
 	_refuses(good.slice(0, 9), "a few bytes")

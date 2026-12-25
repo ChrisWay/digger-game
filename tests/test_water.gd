@@ -117,8 +117,9 @@ func _physics_process(_dt: float) -> bool:
 	clean()
 	pit(spot, 3.0, y - 1.0)
 	var sand := spot + Vector3(12.0, 0, 0)
-	for z in range(-24, 25):
-		for x in range(-24, 25):
+	var r := roundi(3.0 / t.cell_size)
+	for z in range(-r, r + 1):
+		for x in range(-r, r + 1):
 			var g: Vector2 = t._world_to_grid(sand)
 			t._ground.SetValue("sand_mask", t._idx(roundi(g.x) + x, roundi(g.y) + z), 1)
 	var ys: float = t.get_height_at(sand)

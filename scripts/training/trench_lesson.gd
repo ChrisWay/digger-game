@@ -7,6 +7,8 @@ const TOLERANCE := 0.1
 const TOO_DEEP := 0.15
 ## One bucket wide, like a real trench.
 const SIZE := Vector2(0.5, 1.1)
+## The walls don't stand straight up, so this much along each side isn't counted.
+const FOOT := 0.05
 
 var _centre := Vector3.ZERO
 var _cells := PackedInt32Array()
@@ -22,7 +24,7 @@ func _init() -> void:
 
 func _build_markers() -> void:
 	_centre = _at(0.09, 2.55)
-	_cells = _cells_in_rect(_centre, SIZE)
+	_cells = _cells_in_rect(_centre, SIZE - Vector2(FOOT * 2.0, 0.0))
 	var sum := 0.0
 	for y in terrain.read("height", _cells):
 		sum += y

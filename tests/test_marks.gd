@@ -190,6 +190,21 @@ func _run() -> void:
 	check(marks._changed.is_empty(), "and are in one frame")
 	await _frames(3)
 	check(_around(rut, 0.1) == was, "and put back")
+	var wide := saved.duplicate(true)
+	wide.quads = marks._quads / 2
+	for number: int in wide.tiles:
+		wide.tiles[number][1] = _wider(wide.tiles[number][1], wide.quads)
+	marks.load_state(wide)
+	check(marks.tile_count() == count and _around(rut, 0.1) == was, "also from a site with cells twice as wide")
+	var kept := 0
+	for number: int in marks._tiles:
+		for k in marks._quads * marks._quads:
+			kept += 1 if saved.tiles[number][1][k] == 1 and marks._tiles[number].marked[k] == 0 else 0
+	check(kept == 0, "and it knows where they all are")
+	t.deposit(rut, 0.5, 0.3, Soil.pure(Soil.CLAY))
+	marks._check_ground(-1.0)
+	check(marks.mark_at(rut) == Vector2.ZERO, "so they can be buried")
+	await _frames(3)
 	main.reset_site()
 	check(marks.tile_count() == 0, "resetting the site clears them")
 
@@ -201,7 +216,7 @@ func _run() -> void:
 		tread.lift()
 		for k in 1100:
 			var p := Vector3(-55.0 + k * 0.1, 0.0, -60.0 + lane * 4.0)
-			p.y = t._ground.Value("height", t._idx(roundi((p.x + 64.0) * 8.0), roundi((p.z + 64.0) * 8.0)))
+			p.y = t.get_height_at(p)
 			marks.roll(tread, Transform3D(Basis(Vector3.UP, -PI * 0.5), p))
 			rolls += 1
 	print("       %.0f us for each 10 cm" % (float(Time.get_ticks_usec() - t0) / rolls))
@@ -215,3 +230,13 @@ func _run() -> void:
 	if failures == 0:
 		print("ALL TESTS PASSED")
 	quit(1 if failures > 0 else 0)
+
+
+## Which cells of a tile have marks if there are only [param quads] of them along
+## each side, half as many as now.
+func _wider(marked: PackedByteArray, quads: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(quads * quads)
+	for k in marked.size():
+		out[k / (quads * 2) / 2 * quads + k % (quads * 2) / 2] |= marked[k]
+	return out

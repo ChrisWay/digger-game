@@ -41,11 +41,12 @@ func hold(action: String) -> void:
 ## Highest point near the bucket above the ground as it was.
 func rise(m) -> float:
 	var g: Vector2 = t._world_to_grid(m._tool_node.global_transform * m._tool.edge_local)
+	var r := roundi(3.75 / t.cell_size)
+	var near := Rect2i(int(g.x) - r, int(g.y) - r, r * 2, r * 2)
+	var now: PackedFloat32Array = t.heights(near)
 	var top := 0.0
-	for z in range(int(g.y) - 30, int(g.y) + 30):
-		for x in range(int(g.x) - 30, int(g.x) + 30):
-			var i: int = t._idx(x, z)
-			top = maxf(top, t._ground.Value("height", i) - base[i])
+	for k in now.size():
+		top = maxf(top, now[k] - base[t._idx(near.position.x + k % near.size.x, near.position.y + k / near.size.x)])
 	return top
 
 

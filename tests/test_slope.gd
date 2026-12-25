@@ -35,7 +35,7 @@ func _physics_process(_dt: float) -> bool:
 		# Flat ground, then a 45 degree bank from z = -2 on.
 		for z in t.verts_per_side:
 			var up := clampf(-2.0 - (z - t.cells * 0.5) * t.cell_size, 0.0, 5.0)
-			for x in range(200, 360):
+			for x in range(roundi(25.0 / t.cell_size), roundi(45.0 / t.cell_size)):
 				t._ground.SetValue("height", t._idx(x, z), up)
 		m.teleport(Vector3(-30, 0, 3), 0.0)
 		main._activate(m)

@@ -199,6 +199,98 @@ namespace DiggerGame
         }
 
         /// <summary>
+        /// Takes over the ground of a grid with cells twice as wide. Every other column is one of
+        /// its columns. Those in between are the average of the columns next to them, so the surface
+        /// stays where it was drawn, slopes are as steep as they were, and no soil is made or lost.
+        /// </summary>
+        public void TakeOver(SoilGrid wide)
+        {
+            if (Cells != wide.Cells * 2)
+                throw new ArgumentException("The cells have to be half as wide");
+            Span<int> from = stackalloc int[4];
+            for (int z = 0; z < Side; z++)
+            {
+                for (int x = 0; x < Side; x++)
+                {
+                    int count = 0;
+                    for (int fz = z / 2; fz <= (z + 1) / 2; fz++)
+                        for (int fx = x / 2; fx <= (x + 1) / 2; fx++)
+                            from[count++] = fz * wide.Side + fx;
+                    Average(z * Side + x, wide, from[..count]);
+                }
+            }
+        }
+
+        /// <summary>Makes column i the average of the columns from in another grid.</summary>
+        private void Average(int i, SoilGrid other, ReadOnlySpan<int> from)
+        {
+            double share = 1.0 / from.Length;
+            double height = 0.0, orig = 0.0, loose = 0.0, compaction = 0.0, tan = 0.0;
+            byte grass = 1;
+            foreach (int f in from)
+            {
+                height += other.Height[f] * share;
+                orig += other.Orig[f] * share;
+                loose += other.Loose[f] * share;
+                compaction += other.Compaction[f] * share;
+                tan += other.TanCell[f] * share;
+                grass = Math.Min(grass, other.Grass[f]);
+            }
+            Height[i] = (float)height;
+            Orig[i] = (float)orig;
+            Loose[i] = 0f;
+            Compaction[i] = (float)compaction;
+            TanCell[i] = (float)tan;
+            Grass[i] = grass;
+            SandMask[i] = other.SandMask[from[0]];
+            LayerCount[i] = 0;
+            Store(LooseMat, i * 4, Mix.Zero);
+            if (loose <= 0.0)
+                return;
+            if (from.Length == 1)
+            {
+                int f = from[0];
+                Array.Copy(other.LooseMat, f * 4, LooseMat, i * 4, 4);
+                Array.Copy(other.LayerMat, f * Layers * 4, LayerMat, i * Layers * 4, other.LayerCount[f] * 4);
+                LayerCount[i] = other.LayerCount[f];
+                Loose[i] = other.Loose[f];
+                return;
+            }
+            // Lays all of their layers on top of each other, the deepest first, and then takes only
+            // a share of that. Those of the same soil become one again.
+            Span<double> deep = stackalloc double[from.Length * (Layers + 1)];
+            Span<Mix> soil = stackalloc Mix[deep.Length];
+            int count = 0;
+            foreach (int f in from)
+            {
+                var puffed = other.Puffed(f);
+                double above = 0.0;
+                for (int k = other.LayerCount[f]; k >= 0 && other.Loose[f] > 0f; k--)
+                {
+                    var layer = other.LayerMix(f, k);
+                    double thick = Vector256.Sum(layer * puffed);
+                    soil[count] = layer;
+                    deep[count++] = -(above + thick * 0.5);
+                    above += thick;
+                }
+            }
+            deep[..count].Sort(soil[..count]);
+            foreach (var layer in soil[..count])
+            {
+                PutOnTop(i, layer);
+                Loose[i] = 1f;  // there is some now
+            }
+            Store(LooseMat, i * 4, Load(LooseMat, i * 4) * share);
+            for (int k = 0; k < LayerCount[i]; k++)
+                Store(LayerMat, (i * Layers + k) * 4, Load(LayerMat, (i * Layers + k) * 4) * share);
+            // Packed just as well as it takes to be as thick as their average.
+            double thin = Vector256.Sum(Load(LooseMat, i * 4)), spare = SpareRoom(i);
+            if (spare > 0.0)
+                Compaction[i] = (float)Math.Clamp(1.0 - (loose - thin) / spare, 0.0, 1.0);
+            Loose[i] = (float)(thin + spare * (1.0 - Compaction[i]));
+        }
+
+        /// <summary>
         /// Undisturbed material at height y in column i: topsoil over clay, with gravel deep down
         /// and pockets of sand.
         /// </summary>
