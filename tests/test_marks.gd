@@ -183,6 +183,11 @@ func _run() -> void:
 	marks.load_state({})
 	check(marks.tile_count() == 0 and marks.mark_at(rut) == Vector2.ZERO, "cleared")
 	marks.load_state(bytes_to_var(raw))
+	var count: int = marks.tile_count()
+	check(count > 6 and marks._changed.size() == count, "all %d tiles are to be drawn again" % count)
+	await process_frame
+	await process_frame  # it comes before the nodes' _process
+	check(marks._changed.is_empty(), "and are in one frame")
 	await _frames(3)
 	check(_around(rut, 0.1) == was, "and put back")
 	main.reset_site()
@@ -201,6 +206,10 @@ func _run() -> void:
 			rolls += 1
 	print("       %.0f us for each 10 cm" % (float(Time.get_ticks_usec() - t0) / rolls))
 	check(marks.tile_count() == GroundMarks.MAX_TILES, "keeps to %d tiles" % marks.tile_count())
+	var waiting: int = marks._changed.size()
+	await process_frame
+	await process_frame
+	check(waiting > 6 and marks._changed.size() == waiting - 6, "and draws 6 of the %d waiting in a frame" % waiting)
 	check(marks.mark_at(Vector3(40.0, 0.0, -60.0)) == Vector2.ZERO \
 			and _around(Vector3(40.0, 0.0, -16.0), 0.1).wear > 0.1, "by dropping the oldest")
 	if failures == 0:

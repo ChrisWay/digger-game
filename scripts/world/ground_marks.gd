@@ -122,6 +122,7 @@ var _ref := PackedFloat32Array()
 var _check := {}    ## tile number -> the cells of it (on the site) where the ground has moved
 var _now := 0.0
 var _changed := {}  ## tiles to send to the graphics card
+var _send_all := false  ## all at once, as a site has just been loaded
 var _clock := 0
 var _textures: Texture2DArray
 var _index: ImageTexture
@@ -223,6 +224,7 @@ func load_state(state: Dictionary) -> void:
 		var tile := _add_tile(t)
 		tile.data = state.tiles[t][0].duplicate()
 		tile.marked = state.tiles[t][1].duplicate()
+	_send_all = true
 
 
 ## [param world_pos] in metres from the corner of the site (x, z).
@@ -597,8 +599,9 @@ func _process(delta: float) -> void:
 		_send(_tiles[number])
 		_changed.erase(number)
 		sent += 1
-		if sent >= 6:
+		if sent >= 6 and not _send_all:
 			break
+	_send_all = false
 	if _index_changed:
 		_send_index()
 	stats_ms = lerpf(stats_ms, (_us + Time.get_ticks_usec() - t0) / 1000.0, 0.1)

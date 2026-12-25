@@ -565,6 +565,15 @@ dotnet run --project tests/csharp -c Release -- /tmp/settle_fixture.bin
 Each prints `ALL TESTS PASSED` and exits with code 0 on success. (On the headless
 renderer you may also see harmless `mesh_get_surface_count` errors.)
 
+`tests/benchmark.gd` isn't a test. It pours soil onto a big heap for a few seconds and
+prints how long each part of a frame takes and how much memory the game uses, to compare two
+versions on the same computer. Add `-- fine` for `fine_cells`. Nothing is drawn, so use F3 in
+the game to see what a real frame takes:
+
+```sh
+godot --headless --path . --fixed-fps 60 -s res://tests/benchmark.gd
+```
+
 ## Layout
 
 ```

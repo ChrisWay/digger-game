@@ -19,6 +19,9 @@ const SLOTS := 5
 ## Raise this when older versions of the game couldn't read the files any more.
 const FORMAT := 1
 const MAGIC := "DIGSITE\n"
+## Unpacked, a file is never bigger than this. With fine_cells and everything on
+## the site dug, flooded and driven over it would be about 400 MB.
+const MOST_BYTES := 1 << 30
 
 ## Tests use a folder of their own.
 var dir := "user://sites":
@@ -145,8 +148,11 @@ func load_site(slot: int) -> Dictionary:
 	if about.is_empty():
 		return {}
 	var packed := _read_block(f)
-	var raw := packed.decompress(about.size, FileAccess.COMPRESSION_ZSTD) if not packed.is_empty() else packed
-	var things: Variant = bytes_to_var(raw) if raw.size() == about.size else null
+	var raw := PackedByteArray()
+	# Room for the size it gives is made before anything is unpacked.
+	if about.size is int and about.size > 0 and about.size <= MOST_BYTES and not packed.is_empty():
+		raw = packed.decompress(about.size, FileAccess.COMPRESSION_ZSTD)
+	var things: Variant = bytes_to_var(raw) if not raw.is_empty() and raw.size() == about.size else null
 	if not things is Dictionary:
 		_problems[slot] = "The file is damaged."
 		return {}
