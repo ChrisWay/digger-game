@@ -218,13 +218,30 @@ func save_state() -> Dictionary:
 ## empty. Load the ground first.
 func load_state(state: Dictionary) -> void:
 	wipe_all()
-	if state.get("size") != SIZE or state.get("quads") != _quads:
+	var quads: int = state.get("quads", 0)
+	if state.get("size") != SIZE or quads <= 0 or _quads % quads != 0:
 		return
 	for t: int in state.tiles:
 		var tile := _add_tile(t)
 		tile.data = state.tiles[t][0].duplicate()
-		tile.marked = state.tiles[t][1].duplicate()
+		tile.marked = _finer(state.tiles[t][1], quads)
 	_send_all = true
+
+
+## Which cells of a tile have marks, from when it had [param quads] of them along
+## each side, for the smaller ones there are now.
+func _finer(marked: PackedByteArray, quads: int) -> PackedByteArray:
+	if quads == _quads:
+		return marked.duplicate()
+	var each := _quads / quads
+	var out := PackedByteArray()
+	for z in quads:
+		var row := PackedByteArray()
+		for x in _quads:
+			row.append(marked[z * quads + x / each])
+		for k in each:
+			out.append_array(row)
+	return out
 
 
 ## [param world_pos] in metres from the corner of the site (x, z).

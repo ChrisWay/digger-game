@@ -41,8 +41,10 @@ func put(x: float, blade: float) -> void:
 	hold("")
 	var n: int = t.verts_per_side
 	var g: Vector2 = t._world_to_grid(Vector3(x, 0, 0))
-	for z in range(int(g.y) - 60, int(g.y) + 60):
-		for i in range(z * n + int(g.x) - 40, z * n + int(g.x) + 40):
+	var wide := roundi(5.0 / t.cell_size)
+	var long := roundi(7.5 / t.cell_size)
+	for z in range(int(g.y) - long, int(g.y) + long):
+		for i in range(z * n + int(g.x) - wide, z * n + int(g.x) + wide):
 			t._ground.SetValue("height", i, 0.0)
 			t._ground.SetValue("orig", i, 0.0)
 	d.teleport(Vector3(x, 0, 0), 0.0)

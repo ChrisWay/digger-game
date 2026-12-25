@@ -107,7 +107,8 @@ const SINK_SHARE := 0.75
 ## Gentle large-scale relief across the site (m); the small bumps are 1.2 m.
 @export var relief_height: float = 2.0
 ## Use cells half the size: four times the columns for finer piles and trench
-## walls. Too heavy for a smooth frame rate so far.
+## walls. The game does. Sites saved without this open with it, but not the other
+## way round.
 @export var fine_cells: bool = false
 ## Time per physics frame settling may use (ms). When the moving soil needs
 ## more, it is worked out in fewer, coarser passes.
@@ -158,6 +159,7 @@ func _ready() -> void:
 	if fine_cells:
 		cells *= 2
 		cell_size *= 0.5
+		clods_per_cell *= 0.25  # as many on each square metre
 	verts_per_side = cells + 1
 	_ground.Setup(cells, cell_size, chunk_cells)
 	_ground.Origin = global_position

@@ -171,7 +171,7 @@ then curl back (`J`) and lift (`I`) before driving off.
 ## How the ground works
 
 `scripts/terrain/dig_terrain.gd` (`DigTerrain`) is a heightfield: a grid of
-columns, 12.5 cm apart (a 128 m square site, about a million columns). Each column stores its surface
+columns, 6.25 cm apart (a 128 m square site, about four million columns). Each column stores its surface
 height and how much of that is **loose** material, broken down by material,
 sitting on **undisturbed** native ground.
 
@@ -289,10 +289,10 @@ Scripts can ask for one place (`get_height_at`, `cover_at`) or for many columns 
 (`heights`, `read`). Each call copies what it returns, so ask for many at once instead
 of one by one.
 
-Tick `fine_cells` on the `Terrain` node for 6.25 cm cells instead of 12.5 cm (four
-times the columns), which gives crisper piles, ruts and trench walls. It is off by
-default: digging, meshing and drawing four times the columns is still too heavy
-for a smooth frame rate.
+The cells are 6.25 cm wide, for crisp piles, ruts and trench walls. On a slow computer
+untick `fine_cells` on the `Terrain` node for cells of 12.5 cm: a quarter of the columns
+to dig, draw and keep in memory. Sites saved with those open with the small cells as
+well (`SoilGrid.TakeOver` fills in the columns between), but not the other way round.
 
 ### Around the site
 
@@ -567,8 +567,8 @@ renderer you may also see harmless `mesh_get_surface_count` errors.)
 
 `tests/benchmark.gd` isn't a test. It pours soil onto a big heap for a few seconds and
 prints how long each part of a frame takes and how much memory the game uses, to compare two
-versions on the same computer. Add `-- fine` for `fine_cells`. Nothing is drawn, so use F3 in
-the game to see what a real frame takes:
+versions on the same computer. Add `-- wide` for cells of 12.5 cm. Nothing is drawn, so use F3
+in the game to see what a real frame takes:
 
 ```sh
 godot --headless --path . --fixed-fps 60 -s res://tests/benchmark.gd
